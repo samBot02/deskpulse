@@ -17,6 +17,15 @@ Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) "$AppName.lnk")
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk") -ErrorAction SilentlyContinue
 Write-Host "  Removed Start menu and startup shortcuts"
 
+# firewall rules for the phone link (removing them needs admin rights, so Windows asks)
+if (Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue) {
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' | Remove-NetFirewallRule"))
+    try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', $enc } catch {}
+    if (Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue) {
+        Write-Host "  Kept the 'DeskPulse phone link' firewall rules (remove them in Windows Defender Firewall if you like)"
+    } else { Write-Host "  Removed the phone link firewall rules" }
+}
+
 # wallpaper in Lively's library
 $wp = Join-Path $env:LOCALAPPDATA 'Lively Wallpaper\Library\wallpapers\deskpulse'
 if (Test-Path $wp) {
@@ -27,12 +36,13 @@ if (Test-Path $wp) {
 }
 
 # personal data
-$ans = Read-Host "`n  Also delete your DeskPulse settings, to-do list and saved Gmail password? (y/N)"
+$ans = Read-Host "`n  Also delete your DeskPulse settings, to-do list, phone pairing and saved Gmail password? (y/N)"
 if ($ans -match '^[yY]') {
     Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue
     cmdkey /delete:DeskPulse:gmail 2>$null | Out-Null
     cmdkey /delete:UnreadWallpaper:gmail 2>$null | Out-Null
-    Write-Host "  Deleted your settings and Gmail password"
+    cmdkey /delete:DeskPulse:phone-key 2>$null | Out-Null
+    Write-Host "  Deleted your settings, phone pairing and Gmail password"
 } else {
     Write-Host "  Kept your settings in $DataDir"
 }

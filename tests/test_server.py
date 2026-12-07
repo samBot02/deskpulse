@@ -149,9 +149,19 @@ class NotesTests(TempDataDir):
 class FakeImap:
     """Just enough of imaplib.IMAP4_SSL for gmail_imap()."""
 
-    def __init__(self, n_unread):
+    def __init__(self, n_unread=3):
         self.uids = [str(i).encode() for i in range(1, n_unread + 1)]
         self.fetched = []
+        self.alive = True
+        self.logged_out = False
+
+    def noop(self):
+        if not self.alive:
+            raise OSError("connection dropped")
+        return "OK", [b""]
+
+    def select(self, mailbox, readonly=False):
+        return "OK", [str(len(self.uids)).encode()]
 
     def uid(self, cmd, *args):
         if cmd == "SEARCH":
@@ -162,10 +172,15 @@ class FakeImap:
         return "OK", [(b"1 (X-GM-THRID 123 BODY[HEADER] {10}", header)]
 
     def logout(self):
-        pass
+        self.logged_out = True
 
 
 class GmailTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(server, "gmail_conn", server.GmailConnection())
+        p.start()
+        self.addCleanup(p.stop)
+
     def run_imap(self, n_unread, previews):
         fake = FakeImap(n_unread)
         with mock.patch.object(server, "_imap_login", return_value=fake):
@@ -183,6 +198,57 @@ class GmailTests(unittest.TestCase):
         self.assertEqual(count, 50)
         self.assertEqual(shown, [])
         self.assertEqual(fake.fetched, [])
+
+
+class GmailConnectionTests(unittest.TestCase):
+    """One IMAP login is reused across polls instead of logging in every 30 seconds."""
+
+    def setUp(self):
+        self.logins = []
+
+        def login(address, password, readonly=True):
+            m = FakeImap()
+            self.logins.append((address, password, m))
+            return m
+        p = mock.patch.object(server, "_imap_login", side_effect=login)
+        p.start()
+        self.addCleanup(p.stop)
+        self.conn = server.GmailConnection()
+        self.g = {"query": "is:unread", "previews": 1}
+
+    def poll(self, address="a@example.com", password="pw"):
+        return self.conn.run(address, password, lambda m: server._gmail_fetch(m, self.g))
+
+    def test_reuses_connection(self):
+        for _ in range(5):
+            self.assertEqual(self.poll()[0], 3)
+        self.assertEqual(len(self.logins), 1)
+
+    def test_reconnects_when_dropped(self):
+        self.poll()
+        self.logins[0][2].alive = False
+        self.poll()
+        self.assertEqual(len(self.logins), 2)
+        self.assertTrue(self.logins[0][2].logged_out)
+
+    def test_reconnects_when_password_changes(self):
+        self.poll(password="old")
+        self.poll(password="new")
+        self.assertEqual([x[1] for x in self.logins], ["old", "new"])
+
+    def test_error_drops_connection(self):
+        self.poll()
+        with self.assertRaises(RuntimeError):
+            self.conn.run("a@example.com", "pw", lambda m: (_ for _ in ()).throw(RuntimeError("boom")))
+        self.poll()
+        self.assertEqual(len(self.logins), 2)
+
+    def test_close(self):
+        self.poll()
+        self.conn.close()
+        self.assertTrue(self.logins[0][2].logged_out)
+        self.poll()
+        self.assertEqual(len(self.logins), 2)
 
 
 class UpdateCheckTests(unittest.TestCase):

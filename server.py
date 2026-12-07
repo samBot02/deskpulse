@@ -276,29 +276,78 @@ def _logout(m):
         pass
 
 
+class GmailConnection:
+    """One IMAP connection kept open between polls, instead of a fresh login every 30 seconds
+    (which is ~2,900 logins a day and can get throttled by Google). Reconnects when the
+    connection has dropped or the address or app password changed."""
+
+    def __init__(self):
+        self.m = None
+        self.key = None
+        self.lock = threading.Lock()
+
+    def _usable(self, key):
+        if self.m is None or self.key != key:
+            return False
+        try:
+            if self.m.noop()[0] != "OK":
+                return False
+            self.m.select("INBOX", readonly=True)  # re-select so new mail is seen
+            return True
+        except Exception:
+            return False
+
+    def run(self, address, password, fn):
+        """Call fn(m) with a logged-in, read-only INBOX. Holds the lock, so one user at a time."""
+        key = hashlib.sha256(f"{address}\0{password}".encode()).hexdigest()
+        with self.lock:
+            if not self._usable(key):
+                self._close()
+                self.m = _imap_login(address, password)
+                self.key = key
+                log.info("gmail: connected")
+            try:
+                return fn(self.m)
+            except Exception:
+                self._close()  # don't reuse a connection in an unknown state
+                raise
+
+    def _close(self):
+        if self.m is not None:
+            _logout(self.m)
+        self.m = self.key = None
+
+    def close(self):
+        with self.lock:
+            self._close()
+
+
+gmail_conn = GmailConnection()
+
+
 def gmail_imap(address, password, g):
-    m = _imap_login(address, password)
-    try:
-        q = (g.get("query") or "in:inbox is:unread").replace('"', "")
-        typ, data = m.uid("SEARCH", "X-GM-RAW", f'"{q}"')
-        if typ != "OK":
-            typ, data = m.uid("SEARCH", "UNSEEN")
-        uids = data[0].split() if data and data[0] else []
-        previews = []
-        n = max(0, min(5, int(g.get("previews", 3))))
-        # careful: uids[-0:] would be *every* uid, so 0 previews needs its own case
-        for uid in reversed(uids[-n:] if n else []):
-            typ, msg = m.uid("FETCH", uid, "(X-GM-THRID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-            if typ != "OK" or not msg or not isinstance(msg[0], tuple):
-                continue
-            thr = re.search(rb"X-GM-THRID (\d+)", msg[0][0])
-            h = email.message_from_bytes(msg[0][1])
-            name, addr = parseaddr(_dec(h.get("From")))
-            previews.append({"uid": uid.decode(), "thread": format(int(thr.group(1)), "x") if thr else "",
-                             "from": name or addr, "subject": _dec(h.get("Subject")) or "(no subject)"})
-        return len(uids), previews
-    finally:
-        _logout(m)
+    return gmail_conn.run(address, password, lambda m: _gmail_fetch(m, g))
+
+
+def _gmail_fetch(m, g):
+    q = (g.get("query") or "in:inbox is:unread").replace('"', "")
+    typ, data = m.uid("SEARCH", "X-GM-RAW", f'"{q}"')
+    if typ != "OK":
+        typ, data = m.uid("SEARCH", "UNSEEN")
+    uids = data[0].split() if data and data[0] else []
+    previews = []
+    n = max(0, min(5, int(g.get("previews", 3))))
+    # careful: uids[-0:] would be *every* uid, so 0 previews needs its own case
+    for uid in reversed(uids[-n:] if n else []):
+        typ, msg = m.uid("FETCH", uid, "(X-GM-THRID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+        if typ != "OK" or not msg or not isinstance(msg[0], tuple):
+            continue
+        thr = re.search(rb"X-GM-THRID (\d+)", msg[0][0])
+        h = email.message_from_bytes(msg[0][1])
+        name, addr = parseaddr(_dec(h.get("From")))
+        previews.append({"uid": uid.decode(), "thread": format(int(thr.group(1)), "x") if thr else "",
+                         "from": name or addr, "subject": _dec(h.get("Subject")) or "(no subject)"})
+    return len(uids), previews
 
 
 def _preview(uid):
@@ -964,6 +1013,7 @@ def gmail_login(address, password):
 
 def gmail_logout():
     credstore.delete()
+    gmail_conn.close()
     set_state(gmail=None, gmail_preview=[])
     poke("gmail")
 

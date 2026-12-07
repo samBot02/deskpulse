@@ -8,7 +8,8 @@ A live, interactive Windows wallpaper. A small local Python server provides the 
 - `web/index.html`: the wallpaper, a single file with inline CSS and JS and no build step. It polls `/api/state` every 3 s and reloads itself when its own file changes (`page_version`).
 - `web/settings.html`: the settings page. It opens in the user's normal browser, because typing inside the wallpaper is unreliable.
 - `lively/`: a tiny Lively project whose `index.html` waits for the server, then redirects to it.
-- `install.ps1` / `install.bat`, `uninstall.ps1` / `uninstall.bat`: the installer and uninstaller. Keep them ASCII-only, because Windows PowerShell 5.1 reads BOM-less files as ANSI.
+- `packaging/`: the Inno Setup script for `DeskPulse-Setup.exe` (per-user, no admin), plus `setup-lively.ps1` (sets the wallpaper, `-Remove` on uninstall) and `stop-deskpulse.ps1`. `.github/workflows/build.yml` builds the exe with PyInstaller, self-tests it (`DeskPulse.exe --self-test`) and publishes a release on a `v*` tag that matches `VERSION`. When frozen, `HERE` is PyInstaller's `_MEIPASS`. This is the main way users install.
+- `install.ps1` / `install.bat` (install from source), `uninstall.ps1` / `uninstall.bat`: the installer and uninstaller. Keep them ASCII-only, because Windows PowerShell 5.1 reads BOM-less files as ANSI.
 
 ## Where things live on a user's PC
 - App: `%LOCALAPPDATA%\Programs\DeskPulse` (a copy made by the installer)

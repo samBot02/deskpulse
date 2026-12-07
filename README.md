@@ -17,21 +17,27 @@ Everything runs on your own PC. No accounts, no cloud, no tracking.
 
 ## Install
 
-**Needs:** Windows 10 or 11 and an internet connection for setup.
+**Needs:** Windows 10 or 11 (64-bit). Nothing else: Python and everything DeskPulse needs are built in.
 
-1. Click **Code → Download ZIP** at the top of this page and unzip it anywhere (or `git clone` it).
-2. Double-click **`install.bat`**.
+1. Download **`DeskPulse-Setup.exe`** from the [latest release](https://github.com/samBot02/deskpulse/releases/latest).
+2. Double-click it and click **Install**. No admin rights are needed.
 3. The settings page opens in your browser. Connect Gmail and Google Calendar and pick your city.
 
-The installer handles the rest:
+Windows may show **"Windows protected your PC"** the first time, because the installer isn't code-signed yet. Click **More info**, then **Run anyway**.
 
-- installs **Python 3.12** if you don't have it (via winget)
-- installs the few Python packages DeskPulse needs
-- copies DeskPulse to `%LOCALAPPDATA%\Programs\DeskPulse`
-- adds **DeskPulse** to the Start menu and to Windows startup
-- installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
+The installer:
 
-You can delete the unzipped folder afterwards.
+- puts DeskPulse in `%LOCALAPPDATA%\Programs\DeskPulse` and adds it to the Start menu
+- starts DeskPulse when you sign in (you can untick this)
+- installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) if needed (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
+
+To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too.
+
+<details>
+<summary>Install from the source code instead</summary>
+
+Click **Code → Download ZIP**, unzip it and double-click **`install.bat`**. This uses Python on your PC (it installs Python 3.12 with winget if you don't have it) and copies the scripts to `%LOCALAPPDATA%\Programs\DeskPulse`.
+</details>
 
 ## Set up
 
@@ -56,11 +62,12 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 
 ## Uninstall
 
-Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks whether to also delete your settings and saved Gmail password. Lively Wallpaper stays installed; remove it from Windows **Settings → Apps** if you don't need it.
+Open Windows **Settings → Apps → Installed apps**, find **DeskPulse** and click **Uninstall**. It asks whether to also delete your settings and saved Gmail password. (If you installed from the source code, double-click `uninstall.bat` in `%LOCALAPPDATA%\Programs\DeskPulse` instead.) Lively Wallpaper stays installed; remove it from Windows **Settings → Apps** if you don't need it.
 
 ## Troubleshooting
 
 - **The wallpaper says "Waiting for DeskPulse to start…"**: open **DeskPulse** from the Start menu.
+- **"Windows protected your PC" when installing:** click **More info**, then **Run anyway**. The installer isn't code-signed yet.
 - **Gmail says the login was refused:** make sure you used an *app password*, not your normal password, and that IMAP is on.
 - **The calendar shows nothing:** check you copied the *secret* address (it contains `private-`), not the public one. Also try a longer "Look ahead" in settings.
 - **Something else is wrong:** the log at `%APPDATA%\DeskPulse\deskpulse.log` usually says why. The settings page footer shows its exact location.
@@ -75,6 +82,8 @@ web/index.html   the wallpaper
 web/settings.html the settings page
 lively/          tiny Lively Wallpaper project that loads the wallpaper from the backend
 install.ps1      installer, uninstall.ps1 uninstaller
+packaging/       DeskPulse-Setup.exe: Inno Setup script and the helper scripts it runs
+.github/workflows/build.yml  builds DeskPulse.exe (PyInstaller) and the setup, checks the exe starts
 ```
 
 Run from source with `start.bat` (or `pythonw server.py --open-settings`) after `pip install -r requirements.txt`. The wallpaper page reloads itself when `web/index.html` changes.
@@ -82,6 +91,10 @@ Run from source with `start.bat` (or `pythonw server.py --open-settings`) after 
 Run the tests with `python -m unittest` from the repo folder. They use a temporary data folder, so they never touch your real settings or accounts, and they also run on GitHub for every pull request.
 
 If something isn't working, look at the log in `%APPDATA%\DeskPulse\deskpulse.log`. The settings page shows where it is.
+
+### Releasing
+
+Bump `VERSION` in `server.py`, commit, then push a matching tag (for example `git tag v1.2.0 && git push origin v1.2.0`). GitHub Actions builds `DeskPulse-Setup.exe` and publishes it as a release. Every pull request also gets the installer as a downloadable build artifact for testing.
 
 ## License
 

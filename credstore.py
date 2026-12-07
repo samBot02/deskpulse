@@ -45,7 +45,7 @@ else:  # lets the server be imported (e.g. by the tests) on other systems; nothi
     _adv = None
 
 
-def save(username, secret, target=TARGET):
+def save(username, secret, target=TARGET, comment="Gmail app password for DeskPulse"):
     if _adv is None:
         raise OSError("Windows Credential Manager is only available on Windows")
     blob = secret.encode("utf-16-le")
@@ -53,7 +53,7 @@ def save(username, secret, target=TARGET):
     c = CREDENTIAL()
     c.Type = CRED_TYPE_GENERIC
     c.TargetName = target
-    c.Comment = "Gmail app password for DeskPulse"
+    c.Comment = comment
     c.CredentialBlobSize = len(blob)
     c.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
     c.Persist = CRED_PERSIST_LOCAL_MACHINE

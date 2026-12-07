@@ -13,7 +13,7 @@ AppVersion={#AppVersion}
 AppPublisher=DeskPulse
 AppPublisherURL=https://github.com/samBot02/deskpulse
 AppSupportURL=https://github.com/samBot02/deskpulse/issues
-AppUpdatesURL=https://github.com/samBot02/deskpulse/releases
+AppUpdatesURL=https://github.com/samBot02/deskpulse-phone/releases
 ; per-user install: no admin prompt, same folder the old script installer used
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\DeskPulse
@@ -66,6 +66,8 @@ Type: files; Name: "{userstartup}\DeskPulse.lnk"
 
 [Icons]
 Name: "{userprograms}\DeskPulse"; Filename: "{app}\DeskPulse.exe"; Parameters: "--open-settings"; Comment: "DeskPulse settings"
+; File Explorer > right-click > Send to: sends the chosen files to your paired phone
+Name: "{usersendto}\Phone (DeskPulse)"; Filename: "{app}\DeskPulse.exe"; Parameters: "--send-to-phone"; Comment: "Send to your phone with DeskPulse"
 
 [Run]
 ; start at sign-in: a Task Scheduler task, which starts right away (the Startup folder waits a while)
@@ -103,12 +105,13 @@ var
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    if SuppressibleMsgBox('Also delete your DeskPulse settings, to-do list and saved Gmail password?',
+    if SuppressibleMsgBox('Also delete your DeskPulse settings, to-do list, saved Gmail password and paired phones?',
          mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     begin
       DelTree(ExpandConstant('{userappdata}\DeskPulse'), True, True, True);
       Exec(ExpandConstant('{sys}\cmdkey.exe'), '/delete:DeskPulse:gmail', '', SW_HIDE, ewWaitUntilTerminated, Code);
       Exec(ExpandConstant('{sys}\cmdkey.exe'), '/delete:UnreadWallpaper:gmail', '', SW_HIDE, ewWaitUntilTerminated, Code);
+      Exec(ExpandConstant('{sys}\cmdkey.exe'), '/delete:DeskPulse:phone-key', '', SW_HIDE, ewWaitUntilTerminated, Code);
     end;
   end;
 end;

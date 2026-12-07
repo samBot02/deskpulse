@@ -328,12 +328,23 @@ class PollTimingTests(unittest.TestCase):
         self.assertFalse(server.wait_or_wake(threading.Event(), 0.05, step=0.01, wall=lambda: next(walls)))
         self.assertLess(time.monotonic() - t, 1)
 
-    def test_every_backs_off_then_recovers(self):
-        name, waits, results = "test-poller", [], ["fail", "fail", "ok", "fail"]
+    def test_network_errors(self):
+        self.assertTrue(server.is_network_error(urllib.error.URLError("getaddrinfo failed")))
+        self.assertTrue(server.is_network_error(TimeoutError()))
+        self.assertTrue(server.is_network_error(ConnectionResetError()))
+        self.assertFalse(server.is_network_error(urllib.error.HTTPError("u", 404, "Not Found", None, None)))
+        self.assertFalse(server.is_network_error(ValueError("city not found")))
+
+    def run_poller(self, results):
+        """Run every() with fn reporting the given results in turn; return the waits it chose."""
+        name, waits, results = "test-poller", [], list(results)
         done = threading.Event()
 
         def fn():
-            server.set_error(name, "offline" if results.pop(0) == "fail" else None)
+            r = results.pop(0)
+            if r == "raise":
+                raise urllib.error.URLError("no network")
+            server.set_error(name, None if r == "ok" else r, offline=r == "offline")
 
         def fake_wait(ev, secs):
             waits.append(secs)
@@ -344,7 +355,14 @@ class PollTimingTests(unittest.TestCase):
         with mock.patch.object(server, "wait_or_wake", side_effect=fake_wait), mock.patch.object(server, "log"):
             server.every(name, lambda: 900, fn)
             self.assertTrue(done.wait(5))
-        self.assertEqual(waits, [60, 120, 900, 60])
+        return waits
+
+    def test_every_backs_off_then_recovers(self):
+        self.assertEqual(self.run_poller(["offline", "raise", "ok", "offline"]), [60, 120, 900, 60])
+
+    def test_other_problems_wait_the_normal_time(self):
+        # e.g. a wrong Gmail password: retrying sooner would only hammer the account
+        self.assertEqual(self.run_poller(["wrong password", "wrong password"]), [900, 900])
 
 
 class CalendarOfflineTests(unittest.TestCase):
@@ -365,21 +383,22 @@ class CalendarOfflineTests(unittest.TestCase):
                     "DTSTART:" + start.strftime(fmt) + "\r\nDTEND:" + (start + timedelta(hours=1)).strftime(fmt) + "\r\n"
                     "SUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode()
         patches = [mock.patch.dict(server.state, {"events": [], "errors": {}}),
-                   mock.patch.dict(server._events_from, {"urls": None}),
+                   mock.patch.dict(server._events_from, {"key": None}),
+                   mock.patch.object(server, "_offline", set()),
                    mock.patch.object(server, "log")]  # keep the expected warnings out of the test output
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
 
-    def poll(self, ok, urls=None):
-        cfg = {"calendar": {"ical_urls": urls or [self.URL], "days_ahead": 30}}
+    def poll(self, ok, urls=None, days=30, error=None):
+        cfg = {"calendar": {"ical_urls": urls or [self.URL], "days_ahead": days}}
         if ok:
             resp = mock.MagicMock()
             resp.__enter__.return_value.read.return_value = self.ics
             patch = mock.patch.object(server.urllib.request, "urlopen", return_value=resp)
         else:
             patch = mock.patch.object(server.urllib.request, "urlopen",
-                                      side_effect=urllib.error.URLError("no network"))
+                                      side_effect=error or urllib.error.URLError("no network"))
         with patch:
             server.poll_calendar(cfg)
         return [e["title"] for e in server.state["events"]]
@@ -399,6 +418,17 @@ class CalendarOfflineTests(unittest.TestCase):
     def test_other_links_dont_keep_old_events(self):
         self.poll(ok=True)
         self.assertEqual(self.poll(ok=False, urls=["https://calendar.example/private-other/basic.ics"]), [])
+
+    def test_other_look_ahead_doesnt_keep_old_events(self):
+        self.poll(ok=True)
+        self.assertEqual(self.poll(ok=False, days=1), [])
+
+    def test_dead_link_doesnt_keep_old_events(self):
+        # e.g. the secret address was reset: Google answers 404, so the old events are gone for good
+        self.poll(ok=True)
+        gone = urllib.error.HTTPError(self.URL, 404, "Not Found", None, None)
+        self.assertEqual(self.poll(ok=False, error=gone), [])
+        self.assertIn("404", server.state["errors"]["calendar"])
 
 
 class HttpSecurityTests(TempDataDir):

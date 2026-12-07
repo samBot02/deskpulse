@@ -63,6 +63,7 @@ Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks
 - **The wallpaper says "Waiting for DeskPulse to start…"**: open **DeskPulse** from the Start menu.
 - **Gmail says the login was refused:** make sure you used an *app password*, not your normal password, and that IMAP is on.
 - **The calendar shows nothing:** check you copied the *secret* address (it contains `private-`), not the public one. Also try a longer "Look ahead" in settings.
+- **Something else is wrong:** the log at `%APPDATA%\DeskPulse\deskpulse.log` usually says why. The settings page footer shows its exact location.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
 
 ## For developers
@@ -77,6 +78,10 @@ install.ps1      installer, uninstall.ps1 uninstaller
 ```
 
 Run from source with `start.bat` (or `pythonw server.py --open-settings`) after `pip install -r requirements.txt`. The wallpaper page reloads itself when `web/index.html` changes.
+
+Run the tests with `python -m unittest` from the repo folder. They use a temporary data folder, so they never touch your real settings or accounts, and they also run on GitHub for every pull request.
+
+If something isn't working, look at the log in `%APPDATA%\DeskPulse\deskpulse.log`. The settings page shows where it is.
 
 ## License
 

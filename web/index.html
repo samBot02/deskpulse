@@ -412,7 +412,9 @@
       document.body.classList.remove("dawn", "day", "dusk", "night");
       document.body.classList.add(t);
     }
-    if (d.getSeconds() === 0) { setQuote(); renderEvents(); renderCountdowns(); }
+    // once a minute (checked by minute, so a late timer tick can't skip it)
+    const minute = Math.floor(d / 6e4);
+    if (minute !== tick.minute) { tick.minute = minute; setQuote(); renderEvents(); renderCountdowns(); }
     renderMediaTime();
   }
 
@@ -532,7 +534,12 @@
     const ek = JSON.stringify(ev) + Math.floor(Date.now() / 60000);
     if (ek === eventsKey) return;
     eventsKey = ek;
-    if (!ev.length) { $("events").innerHTML = `<div class="hint">Nothing on your calendar in the next month 🎉</div>`; return; }
+    if (!ev.length) {
+      const d = S.calendar_days || 30;
+      const span = d === 1 ? "today" : d === 7 ? "the next week" : d === 30 ? "the next month" : `the next ${d} days`;
+      $("events").innerHTML = `<div class="hint">Nothing on your calendar in ${esc(span)} 🎉</div>`;
+      return;
+    }
     const counted = new Set((S.countdowns || []).map(c => c.label + "|" + c.date));
     const now = Date.now();
     $("events").innerHTML = ev.slice(0, 3).map((e, i) => {

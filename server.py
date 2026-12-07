@@ -9,6 +9,7 @@ Serves the wallpaper on http://127.0.0.1:8765, the settings page on /settings, a
   * Media      what is playing in Spotify / browser / any app (Windows media controls)
   * Notes      the to-do list
   * Countdowns
+  * Phone      your Android phone's battery, notifications and calls, over your own Wi-Fi (phone.py)
 
 Your settings and to-do list live in %APPDATA%/DeskPulse (never in this folder), and the
 Gmail app password lives in Windows Credential Manager.
@@ -17,6 +18,7 @@ Run with:  pythonw server.py   (no console window)
 """
 
 import asyncio
+import base64
 import ctypes
 import ctypes.wintypes as wt
 import email
@@ -26,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -38,6 +41,7 @@ from email.utils import parseaddr
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import credstore
+import phone
 
 APP_NAME = "DeskPulse"
 VERSION = "1.0.0"
@@ -60,16 +64,18 @@ DEFAULT_CONFIG = {
     "calendar": {"ical_urls": [], "days_ahead": 30},
     "countdowns": [],
     "name": "",
+    # the phone link (phone.py) stays off until it's turned on in Settings
+    "phone": {"enabled": False, "hide_text": False},
     # which cards show on the wallpaper
     "widgets": {"clock": True, "quote": True, "weather": True, "countdown": True, "gmail": True,
-                "calendar": True, "media": True, "todo": True, "system": True},
+                "calendar": True, "media": True, "todo": True, "system": True, "phone": True},
     # how it looks
     "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal"},
 }
 WIDGET_KEYS = tuple(DEFAULT_CONFIG["widgets"])
 # the movable cards, and the default order: one list per column, top to bottom
-CARD_KEYS = ("weather", "countdown", "gmail", "calendar", "media", "todo", "system")
-DEFAULT_LAYOUT = [["weather", "countdown"], ["gmail", "calendar"], ["media", "todo", "system"]]
+CARD_KEYS = ("weather", "countdown", "phone", "gmail", "calendar", "media", "todo", "system")
+DEFAULT_LAYOUT = [["weather", "countdown", "phone"], ["gmail", "calendar"], ["media", "todo", "system"]]
 DEFAULT_CONFIG["layout"] = DEFAULT_LAYOUT
 
 
@@ -493,6 +499,8 @@ def poll_system():
     if ps.BatteryLifePercent != 255 and not (ps.BatteryFlag & 128):
         mins = None if ps.BatteryLifeTime == 0xFFFFFFFF else ps.BatteryLifeTime // 60
         battery = {"percent": ps.BatteryLifePercent, "charging": ps.ACLineStatus == 1, "minutes_left": mins}
+    if phone_link is not None and phone_link.running:
+        phone_link.set_pc_battery(battery["percent"] if battery else None, bool(battery and battery["charging"]))
     ms = MEMORYSTATUSEX()
     ms.dwLength = ctypes.sizeof(ms)
     k32.GlobalMemoryStatusEx(ctypes.byref(ms))
@@ -622,6 +630,173 @@ def media_command(action):
         raise ValueError("The player didn't accept that")
 
 
+# ------------------------------------------------------------------------ phone
+# The phone link itself is in phone.py. Here: settings, the "ring my PC" sound, and Windows network fixes.
+PHONE_KEY_TARGET = "DeskPulse:phone-key"
+NO_WINDOW = 0x08000000
+phone_link = None
+IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"))
+
+
+def _phone_secret_get():
+    return credstore.load(PHONE_KEY_TARGET)[1]
+
+
+def _phone_secret_set(value):
+    credstore.save(APP_NAME, value, PHONE_KEY_TARGET, "Protects the key DeskPulse uses to talk to your phone")
+
+
+def ring_pc(on):
+    """The phone's "Ring my computer" button: play an alarm until it's stopped (or a minute passes)."""
+    try:
+        import winsound
+        if not on:
+            winsound.PlaySound(None, 0)
+            return
+        wav = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media", "Alarm01.wav")
+        if os.path.exists(wav):
+            winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
+        else:
+            winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
+    except Exception as e:
+        set_error("phone_sound", str(e))
+
+
+def phone_state(cfg):
+    """The phone card's data for /api/state."""
+    if not cfg["phone"].get("enabled") or phone_link is None:
+        return {"on": False}
+    s = phone_link.snapshot()
+    if cfg["phone"].get("hide_text") and s.get("device"):
+        for n in s["device"]["notifications"]:
+            n["text"] = ""
+    return s
+
+
+def phone_enable(on):
+    update_config(lambda cfg: cfg.setdefault("phone", {}).update(enabled=bool(on)))
+    if on:
+        phone_link.start()
+        if not phone_link.running:
+            raise ValueError(phone_link.error or "The phone link couldn't start")
+    else:
+        phone_link.stop()
+
+
+def _powershell(script, timeout=15):
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                       capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
+    return r.stdout
+
+
+_net = {"t": 0, "v": None}
+
+
+def phone_network():
+    """Is Windows letting the phone in? Phones are blocked on networks Windows calls "Public",
+    and when the firewall has no rule for the phone link."""
+    if os.name != "nt":
+        return None
+    if time.time() - _net["t"] < 60:
+        return _net["v"]
+    out = {"profiles": [], "firewall": None}
+    try:
+        raw = _powershell("$p = @(Get-NetConnectionProfile | Select-Object Name,InterfaceIndex,NetworkCategory); "
+                          "$f = [bool](Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue); "
+                          "@{profiles=$p; firewall=$f} | ConvertTo-Json -Compress -Depth 3")
+        data = json.loads(raw or "{}")
+        for x in data.get("profiles") or []:
+            cat = x.get("NetworkCategory")
+            out["profiles"].append({"name": str(x.get("Name") or "")[:80], "index": int(x.get("InterfaceIndex")),
+                                    "category": {0: "Public", 1: "Private", 2: "Domain"}.get(cat, str(cat))})
+        out["firewall"] = bool(data.get("firewall"))
+    except Exception as e:
+        set_error("phone_network", str(e))
+    _net.update(t=time.time(), v=out)
+    return out
+
+
+def firewall_script(pythonw):
+    """Allow phones in on home (Private) networks only, and remove any block rule Windows made
+    for DeskPulse's Python when someone clicked Cancel on the firewall prompt."""
+    py = pythonw.replace("'", "''")
+    return (f"$py = '{py}'; "
+            "Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; "
+            "New-NetFirewallRule -DisplayName 'DeskPulse phone link (TCP)' -Direction Inbound -Action Allow -Protocol TCP "
+            "-LocalPort 1714-1764 -Profile Private,Domain | Out-Null; "
+            "New-NetFirewallRule -DisplayName 'DeskPulse phone link (UDP)' -Direction Inbound -Action Allow -Protocol UDP "
+            "-LocalPort 1714-1764 -Profile Private,Domain | Out-Null; "
+            "Get-NetFirewallApplicationFilter -Program $py -ErrorAction SilentlyContinue | Get-NetFirewallRule | "
+            "Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | Remove-NetFirewallRule")
+
+
+def phone_fix(kind, index=None):
+    """One-click fixes that need admin rights. Windows asks for permission first."""
+    if kind == "private":
+        idx = int(index)
+        net = phone_network() or {}
+        if not any(n["index"] == idx for n in net.get("profiles") or []):
+            raise ValueError("That network isn't connected any more")
+        script = f"Set-NetConnectionProfile -InterfaceIndex {idx} -NetworkCategory Private"
+    elif kind == "firewall":
+        script = firewall_script(os.path.join(os.path.dirname(sys.executable), "pythonw.exe"))
+    else:
+        raise ValueError("unknown fix")
+    enc = base64.b64encode(script.encode("utf-16-le")).decode()
+    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                      f"Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','{enc}'"],
+                     creationflags=NO_WINDOW)
+    _net["t"] = 0
+
+
+def phone_action(body):
+    """Everything the wallpaper and Settings can ask of the phone link (POST /api/phone)."""
+    a = str(body.get("action", ""))
+    did = body.get("device")
+    if did is not None and not phone.DEVICE_ID_RE.match(str(did)):
+        raise ValueError("bad device id")
+    if a == "enable":
+        phone_enable(bool(body.get("on")))
+    elif a == "hide_text":
+        update_config(lambda cfg: cfg.setdefault("phone", {}).update(hide_text=bool(body.get("on"))))
+    elif a == "fix":
+        phone_fix(str(body.get("kind", "")), body.get("index"))
+    elif a == "unpair":
+        phone_link.unpair(did)
+    elif not load_config()["phone"].get("enabled"):
+        raise ValueError("The phone link is off. Turn it on in Settings.")
+    elif a == "pair":
+        phone_link.request_pair(did)
+    elif a == "accept":
+        phone_link.accept_pair(did)
+    elif a == "reject":
+        phone_link.reject_pair(did)
+    elif a == "ring":
+        phone_link.ring(did)
+    elif a == "mute":
+        phone_link.mute_call(did)
+    elif a == "hide_call":
+        phone_link.dismiss_call(did)
+    elif a == "dismiss":
+        phone_link.dismiss(str(body.get("id", ""))[:300], did)
+    elif a == "stop_ring":
+        phone_link.find_pc(False)
+    elif a == "refresh":
+        phone_link.refresh()
+    elif a == "add_ip":
+        phone_link.call(phone_link.add_address, str(body.get("ip", ""))[:64])
+    else:
+        raise ValueError("unknown action")
+    return {"phone": phone_state(load_config())}
+
+
+def phone_settings(cfg):
+    ph = cfg["phone"]
+    info = phone_link.devices_info() if phone_link else {}
+    return {"enabled": bool(ph.get("enabled")), "hide_text": bool(ph.get("hide_text")), **info,
+            "network": phone_network() if ph.get("enabled") else None}
+
+
 # ------------------------------------------------------------------- notes etc.
 notes_lock = threading.Lock()
 
@@ -719,6 +894,12 @@ def main():
     every("calendar", lambda: 600, lambda: poll_calendar(load_config()))
     every("system", lambda: 3, poll_system)
 
+    global phone_link
+    phone_link = phone.PhoneLink(DATA_DIR, _phone_secret_get, _phone_secret_set,
+                                 hostname=os.environ.get("COMPUTERNAME"), on_find_pc=ring_pc)
+    if cfg["phone"].get("enabled"):
+        threading.Thread(target=phone_link.start, daemon=True).start()
+
     def media_thread():
         loop = asyncio.new_event_loop()
         while True:
@@ -756,6 +937,7 @@ def get_settings():
         "widgets": {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS},
         "look": cfg["look"],
         "layout": clean_layout(cfg.get("layout")),
+        "phone": phone_settings(cfg),
         "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err},
     }
 
@@ -919,6 +1101,21 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._json({"ok": False, "error": str(e)}, 400)
             return
+        if self.path.startswith("/api/phone-icon"):
+            # notification icons and contact photos from the phone (kept in memory only)
+            k = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("k", [""])[0]
+            data = phone_link.icon(k) if phone_link and phone.HASH_RE.match(k) else None
+            kind = next((t for magic, t in IMAGE_TYPES if data and data.startswith(magic)), None)
+            if not kind:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path.startswith("/api/media-art"):
             data = _art["data"]
             if not data:
@@ -942,7 +1139,8 @@ class Handler(SimpleHTTPRequestHandler):
             data["look"] = cfg["look"]
             data["layout"] = clean_layout(cfg.get("layout"))
             data["page_version"] = int(os.path.getmtime(os.path.join(WEB_DIR, "index.html")))
-            data["calendar_on"] =any(cfg["calendar"].get("ical_urls") or [])
+            data["calendar_on"] = any(cfg["calendar"].get("ical_urls") or [])
+            data["phone"] = phone_state(cfg)
             body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -958,7 +1156,8 @@ class Handler(SimpleHTTPRequestHandler):
         origin = self.headers.get("Origin")
         allowed = {f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"}
         paths = ("/api/notes", "/api/gmail", "/api/calendar", "/api/countdown", "/api/settings",
-                 "/api/gmail-login", "/api/gmail-logout", "/api/calendar-test", "/api/open-settings", "/api/media")
+                 "/api/gmail-login", "/api/gmail-logout", "/api/calendar-test", "/api/open-settings", "/api/media",
+                 "/api/phone")
         if (not self._host_ok() or self.path not in paths or self.headers.get("X-Wallpaper") != "1"
                 or "application/json" not in (self.headers.get("Content-Type") or "")
                 or (origin and origin not in allowed)):
@@ -980,6 +1179,8 @@ class Handler(SimpleHTTPRequestHandler):
             elif self.path == "/api/open-settings":
                 os.startfile(f"http://127.0.0.1:{self.server.server_port}/settings")
                 out = {"ok": True}
+            elif self.path == "/api/phone":
+                out = {"ok": True, **phone_action(body)}
             elif self.path == "/api/media":
                 media_command(str(body.get("action", "")))
                 with lock:

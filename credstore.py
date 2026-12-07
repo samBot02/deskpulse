@@ -41,13 +41,13 @@ _adv.CredDeleteW.restype = wt.BOOL
 _adv.CredFree.argtypes = [ctypes.c_void_p]
 
 
-def save(username, secret, target=TARGET):
+def save(username, secret, target=TARGET, comment="Gmail app password for DeskPulse"):
     blob = secret.encode("utf-16-le")
     buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
     c = CREDENTIAL()
     c.Type = CRED_TYPE_GENERIC
     c.TargetName = target
-    c.Comment = "Gmail app password for DeskPulse"
+    c.Comment = comment
     c.CredentialBlobSize = len(blob)
     c.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
     c.Persist = CRED_PERSIST_LOCAL_MACHINE

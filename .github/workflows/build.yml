@@ -43,6 +43,7 @@ jobs:
           --add-data "web;web"
           --collect-all icalendar --collect-all recurring_ical_events --collect-all x_wr_timezone
           --collect-data tzdata --collect-submodules winrt
+          --collect-all zeroconf --hidden-import ifaddr
           server.py
 
       - name: Self-test the exe

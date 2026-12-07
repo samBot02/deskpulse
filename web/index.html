@@ -162,11 +162,96 @@
   .cdi .n small { font-size: .38em; color: var(--muted); margin-left: 4px; }
   .cdi .l { margin-top: 4px; font-size: clamp(11px, .78vw, 13px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+  /* phone */
+  .phone { --c: #3ddc84; }
+  .pstat { display: flex; align-items: center; gap: 14px; font-size: clamp(12px, .85vw, 15px); font-variant-numeric: tabular-nums; }
+  .pbatt { display: flex; align-items: center; gap: 7px; }
+  .bico { position: relative; width: 26px; height: 13px; border: 1.5px solid var(--muted); border-radius: 4px; padding: 1.5px; }
+  .bico::after { content: ""; position: absolute; right: -4px; top: 3px; width: 2px; height: 5px; border-radius: 0 2px 2px 0; background: var(--muted); }
+  .bico i { display: block; height: 100%; border-radius: 1.5px; background: var(--text); }
+  .pbatt.chg .bico i { background: #4ade80; } .pbatt.low .bico i { background: #f87171; }
+  .psig { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: clamp(11px, .78vw, 13px); }
+  .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; }
+  .bars i { width: 3px; border-radius: 1px; background: rgba(255,255,255,.2); }
+  .bars i.on { background: var(--text); }
+  .pbtn { margin-left: auto; border: 0; border-radius: 9px; padding: 6px 11px; background: rgba(255,255,255,.1); color: var(--text);
+    font: inherit; font-size: clamp(11px, .78vw, 13px); cursor: pointer; transition: background .2s, transform .15s; white-space: nowrap; }
+  .pbtn:hover { background: var(--c); color: #04110a; }
+  .pbtn:active { transform: scale(.95); }
+  .pbtn:disabled { opacity: .35; pointer-events: none; }
+  .pbtn.busy { background: var(--c); color: #04110a; animation: pulse 1.2s ease-out infinite; }
+  .pnotes { margin-top: 1.2vh; display: flex; flex-direction: column; gap: 6px; }
+  .pn { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 12px; background: rgba(255,255,255,.05);
+    min-width: 0; transition: background .2s, opacity .3s, transform .3s; }
+  .pn.new { animation: fadein .6s both; }
+  .pn:hover { background: rgba(255,255,255,.09); }
+  .pn.leaving { opacity: 0; transform: translateX(16px); pointer-events: none; }
+  .pic { width: 26px; height: 26px; flex: none; border-radius: 8px; object-fit: contain; background: rgba(255,255,255,.08);
+    display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--muted); }
+  .ptx { flex: 1; min-width: 0; }
+  .pt { display: flex; gap: 6px; align-items: baseline; min-width: 0; font-size: clamp(11px, .78vw, 13px); }
+  .pt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pt span { margin-left: auto; flex: none; color: var(--faint); font-size: 11px; }
+  .ps { font-size: clamp(11px, .75vw, 13px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .px { flex: none; width: 22px; height: 22px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 15px;
+    cursor: pointer; opacity: 0; transition: opacity .2s, background .2s; }
+  .pn:hover .px { opacity: 1; }
+  .px:hover { background: rgba(255,255,255,.12); color: var(--text); }
+  .pmore { margin-top: 6px; font-size: 11px; color: var(--faint); text-align: center; }
+  .pmore button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; }
+  .phone:not(.on) .pstat { opacity: .45; }
+  .pbtns { margin-left: auto; display: flex; gap: 6px; }
+  .pbtns .pbtn { margin-left: 0; }
+  .pbtn .ub { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; margin-left: 4px; border-radius: 8px;
+    background: var(--c); color: #04110a; font-size: 10px; font-weight: 700; }
+  .pn { cursor: pointer; }
+  .pn .pr { flex: none; height: 22px; border: 0; border-radius: 7px; padding: 0 8px; background: rgba(61,220,132,.16); color: var(--c);
+    font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; opacity: 0; transition: opacity .2s, background .2s; }
+  .pn:hover .pr { opacity: 1; }
+  .pn .pr:hover { background: var(--c); color: #04110a; }
+
+  /* files, links and text from or to the phone */
+  .banner.xfer { top: auto; bottom: 22px; transform: translate(-50%, 150%); padding: 10px 10px 10px 14px; gap: 12px; max-width: min(620px, 80vw); }
+  .banner.xfer.show { transform: translate(-50%, 0); }
+  .xfer .xi { font-size: 22px; flex: none; }
+  .xfer .xt { flex: 1; min-width: 0; }
+  .xfer .xn { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xfer .xs { font-size: 12px; color: var(--muted); }
+  .xfer .xb { height: 3px; border-radius: 2px; background: rgba(255,255,255,.1); margin-top: 5px; overflow: hidden; }
+  .xfer .xb i { display: block; height: 100%; background: #3ddc84; transition: width .5s; }
+  .xfer .go { background: #3ddc84; color: #04110a; }
+
+  /* incoming call + "your phone is ringing this PC" */
+  .banner { position: fixed; top: 18px; left: 50%; z-index: 25; display: flex; align-items: center; gap: 14px; min-width: 320px;
+    padding: 12px 14px 12px 12px; border-radius: 20px; background: rgba(18,20,28,.86); border: 1px solid var(--glass-edge);
+    backdrop-filter: blur(24px); box-shadow: 0 20px 60px rgba(0,0,0,.5); transform: translate(-50%, -150%); opacity: 0;
+    transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .3s; }
+  .banner.show { transform: translate(-50%, 0); opacity: 1; }
+  .cav { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #3ddc84 center/cover; display: grid; place-items: center;
+    font-size: 20px; color: #04110a; font-weight: 700; }
+  .callbar.ringing .cav { animation: callpulse 1.4s ease-out infinite; }
+  @keyframes callpulse { 0%{box-shadow:0 0 0 0 rgba(61,220,132,.6)} 100%{box-shadow:0 0 0 16px transparent} }
+  .callbar.missed .cav { background-color: #f87171; }
+  .ctx { flex: 1; min-width: 0; }
+  .cl { font-size: 12px; color: var(--muted); }
+  .cn { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner button { border: 0; border-radius: 11px; padding: 8px 13px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .cbtn { background: rgba(255,255,255,.12); color: var(--text); }
+  .cbtn:hover { background: rgba(255,255,255,.2); }
+  .cx { background: none !important; color: var(--muted); font-size: 18px !important; padding: 4px 8px !important; }
+  .findpc { top: 50%; transform: translate(-50%, -40%) scale(.9); padding: 22px 24px; gap: 18px; }
+  .findpc.show { transform: translate(-50%, -50%) scale(1); }
+  .fring { font-size: 40px; animation: shake .5s ease-in-out infinite alternate; }
+  @keyframes shake { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+  .findpc b { display: block; font-size: 18px; }
+  .findpc span { font-size: 13px; color: var(--muted); }
+  .findpc button { background: #3ddc84; color: #04110a; padding: 10px 18px; font-size: 14px; }
+
   /* ---------- edit layout ---------- */
   .editbtn { position: fixed; right: 50px; bottom: 10px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; border: 0;
     background: rgba(255,255,255,.06); color: rgba(255,255,255,.45); font-size: 15px; cursor: pointer; transition: all .3s; }
   .editbtn:hover { background: rgba(255,255,255,.16); color: #fff; }
-  .editbar { position: fixed; top: 18px; left: 50%; transform: translate(-50%, -120%); z-index: 20; display: flex; align-items: center; gap: 12px;
+  .editbar { position: fixed; top: 18px; left: 50%; transform: translate(-50%, calc(-100% - 30px)); z-index: 20; display: flex; align-items: center; gap: 12px;
     padding: 10px 12px 10px 18px; border-radius: 16px; background: rgba(20,21,30,.88); border: 1px solid var(--glass-edge);
     backdrop-filter: blur(20px); box-shadow: 0 16px 50px rgba(0,0,0,.45); font-size: 14px; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
   body.editing .editbar { transform: translate(-50%, 0); }
@@ -292,6 +377,11 @@
           <div class="head"><div class="icon">⏳</div><div class="ttl">Countdown</div></div>
           <div class="cds" id="cds"></div>
         </div>
+        <div class="card phone" id="phone">
+          <div class="head"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="#04110a" stroke-width="2.2" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div>
+            <div class="ttl" id="phname">Phone</div><div class="sub" id="phstatus"></div></div>
+          <div id="phbody"></div>
+        </div>
       </div>
 
       <!-- middle -->
@@ -349,6 +439,18 @@
       </div>
     </section>
   </main>
+  <div class="banner callbar" id="callbar">
+    <div class="cav" id="cav"></div>
+    <div class="ctx"><div class="cl" id="clabel"></div><div class="cn" id="cname"></div></div>
+    <button class="cbtn" id="cmute" title="Stop your phone ringing (the call keeps going)">🔕 Silence</button>
+    <button class="cx" id="chide" title="Hide">×</button>
+  </div>
+  <div class="banner xfer" id="xfer"></div>
+  <div class="banner findpc" id="findpc">
+    <div class="fring">📳</div>
+    <div><b>Your phone is ringing this PC</b><span>Found it? Click Stop.</span></div>
+    <button id="stopring">Stop</button>
+  </div>
   <div class="status" id="status"></div>
   <button class="gear" data-settings title="Settings">⚙</button>
   <button class="editbtn" id="editbtn" title="Rearrange cards">✥</button>
@@ -743,6 +845,143 @@
     ring("r-disk", s.disk.percent, s.disk.free_gb + "G", s.disk.percent > 90 ? "#f87171" : null);
   }
 
+  // ---------- phone ----------
+  function ago(ms) {
+    const m = Math.round((Date.now() - ms) / 6e4);
+    return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
+  }
+  const bars = n => `<span class="bars">${[1, 2, 3, 4].map(i => `<i class="${i <= n ? "on" : ""}" style="height:${25 * i}%"></i>`).join("")}</span>`;
+  let phoneKey = "", phoneBusy = false, shownNotes = new Set();
+  function renderPhone(force) {
+    const P = S.phone || {}, d = P.device;
+    renderCall(d);
+    renderTransfer(P);
+    $("findpc").classList.toggle("show", !!P.find_pc);
+    if (phoneBusy && !force) return;
+    let html, status = "";
+    if (!P.on) {
+      html = `<div class="hint">See your Android phone's battery, notifications and calls here. Connect it in <button class="linkbtn" data-settings>Settings</button></div>`;
+    } else if (!d) {
+      html = `<div class="hint">${P.error ? esc(P.error) : "Open KDE Connect on your phone, then pair it in"} <button class="linkbtn" data-settings>Settings</button></div>`;
+    } else {
+      const b = d.battery, sig = d.signal, list = d.connected ? d.notifications || [] : [];
+      status = d.connected ? "" : "not connected";
+      html = `<div class="pstat">` +
+        (b && b.charge >= 0 ? `<div class="pbatt${b.charging ? " chg" : ""}${b.low || b.charge <= 15 ? " low" : ""}"><span class="bico"><i style="width:${b.charge}%"></i></span>${b.charge}%${b.charging ? " ⚡" : ""}</div>` : "") +
+        (sig ? `<div class="psig">${bars(sig.strength)}<span>${esc(sig.type)}</span></div>` : "") +
+        `<div class="pbtns">` +
+        (d.can_text ? `<button class="pbtn" data-ph="texts" title="Read and send texts">💬${d.unread_texts ? `<span class="ub">${d.unread_texts}</span>` : ""}</button>` : "") +
+        (d.can_share ? `<button class="pbtn" data-ph="files" ${d.connected ? "" : "disabled"} title="Send files or a link to your phone">📤</button>` : "") +
+        `<button class="pbtn" data-ph="ring" ${d.connected && d.can_ring ? "" : "disabled"} title="Ring your phone at full volume, even on silent">🔔 Ring</button></div></div>`;
+      if (!d.connected) {
+        html += `<div class="hint" style="margin-top:1vh">${d.last_seen ? "Last seen " + ago(d.last_seen * 1000) + " ago. " : ""}It reconnects when your phone is on the same Wi-Fi with KDE Connect running.</div>`;
+      } else if (list.length) {
+        html += `<div class="pnotes">${list.slice(0, 3).map(n => `<div class="pn${shownNotes.has(n.id) ? "" : " new"}" data-id="${esc(n.id)}">` +
+          (n.icon ? `<img class="pic" src="/api/phone-icon?k=${esc(n.icon)}" alt="">` : `<div class="pic">${esc((n.app || "?").slice(0, 1).toUpperCase())}</div>`) +
+          `<div class="ptx"><div class="pt"><b>${esc(n.title || n.app)}</b><span>${esc(n.title ? n.app : "")}${n.title && n.app ? " · " : ""}${ago(n.time)}</span></div>` +
+          (n.text ? `<div class="ps">${esc(n.text)}</div>` : "") +
+          `</div>${n.reply ? `<button class="pr" data-ph="reply" title="Reply from this PC">Reply</button>` : ""}` +
+          `<button class="px" data-ph="dismiss" title="${n.clearable ? "Dismiss on your phone" : "Hide"}">×</button></div>`).join("")}</div>` +
+          (d.notification_count > 3 ? `<div class="pmore"><button data-ph="notes">+${d.notification_count - 3} more</button></div>` : "");
+        shownNotes = new Set(list.slice(0, 3).map(n => n.id));
+      } else {
+        html += `<div class="hint" style="margin-top:1vh">No notifications</div>`;
+      }
+    }
+    const card = $("phone");
+    card.classList.toggle("on", !!(d && d.connected));
+    card.classList.toggle("has", !!(d && d.connected && d.notification_count));
+    $("phname").textContent = d ? d.name : "Phone";
+    $("phstatus").textContent = status;
+    const key = html.replace(/ new"/g, '"') + Math.floor(Date.now() / 6e4);
+    if (key !== phoneKey || force) { $("phbody").innerHTML = html; phoneKey = key; }
+  }
+  async function phoneAction(body) {
+    phoneBusy = true;
+    const j = await post("/api/phone", body);
+    if (j.ok) S.phone = j.phone;
+    phoneBusy = false;
+    renderPhone(true);
+    return j;
+  }
+  const openPhone = (view, id) => post("/api/phone", { action: "open", view, id });
+  $("phbody").addEventListener("click", e => {
+    const b = e.target.closest("[data-ph]");
+    if (!b) {   // clicking a notification opens it on the Phone page (where you can reply)
+      const row = e.target.closest(".pn");
+      if (row) openPhone("note", row.dataset.id);
+      return;
+    }
+    if (b.dataset.ph === "texts") openPhone("messages");
+    else if (b.dataset.ph === "files") openPhone("files");
+    else if (b.dataset.ph === "notes") openPhone("notifications");
+    else if (b.dataset.ph === "reply") openPhone("note", b.closest(".pn").dataset.id);
+    else if (b.dataset.ph === "ring") {
+      b.classList.add("busy"); b.textContent = "🔔 Ringing…";
+      phoneBusy = true;
+      post("/api/phone", { action: "ring" }).then(j => setTimeout(() => { phoneBusy = false; renderPhone(true); }, j.ok ? 2500 : 0));
+    } else if (b.dataset.ph === "dismiss") {
+      const row = b.closest(".pn"); row.classList.add("leaving");
+      setTimeout(() => phoneAction({ action: "dismiss", id: row.dataset.id }), 250);
+    }
+  });
+  // the newest file, link or text that came from (or went to) the phone in the last few minutes
+  let xferKey = "", xferHidden = new Set();
+  function renderTransfer(P) {
+    const box = $("xfer"), now = Date.now() / 1000;
+    const t = (P.transfers || []).find(t => !xferHidden.has(t.id) &&
+      (["waiting", "sending", "receiving"].includes(t.state) || now - t.time < (t.dir === "out" || t.kind !== "file" ? 12 : 180)));
+    if (!t) { box.classList.remove("show"); xferKey = ""; return; }
+    const key = JSON.stringify(t);
+    if (key === xferKey) return;
+    xferKey = key;
+    const phoneName = (P.device && P.device.name) || "your phone";
+    const pct = t.size ? Math.round(100 * t.done / t.size) : 0;
+    let icon = t.dir === "in" ? "⬇️" : "⬆️", name = t.name, sub = "", btns = "";
+    if (t.kind === "link") { icon = "🔗"; sub = t.dir === "in" ? "Link from " + phoneName : "Opened on " + phoneName; if (t.dir === "in") btns = `<button class="go" data-x="open">Open</button>`; }
+    else if (t.kind === "text") { icon = "📋"; name = t.name || "Text"; sub = t.dir === "in" ? "Copied from " + phoneName + " · paste it anywhere" : "On " + phoneName + "'s clipboard"; }
+    else if (t.state === "failed") { sub = (t.dir === "in" ? "Couldn't receive it: " : "Couldn't send it: ") + (t.error || ""); }
+    else if (t.state === "waiting") sub = "Waiting for " + phoneName + "…";
+    else if (t.state === "sending" || t.state === "receiving") sub = (t.state === "sending" ? "Sending to " : "Receiving from ") + phoneName + " · " + pct + "%";
+    else if (t.dir === "in") { sub = "Saved to Downloads"; btns = `<button class="go" data-x="open">Open</button><button class="cbtn" data-x="folder">Show in folder</button>`; }
+    else sub = "Sent to " + phoneName + " ✓";
+    const busy = ["waiting", "sending", "receiving"].includes(t.state);
+    box.innerHTML = `<div class="xi">${icon}</div><div class="xt"><div class="xn">${esc(name)}</div><div class="xs">${esc(sub)}</div>` +
+      (busy ? `<div class="xb"><i style="width:${pct}%"></i></div>` : "") + `</div>${btns}<button class="cx" data-x="hide" title="Hide">×</button>`;
+    box.dataset.id = t.id;
+    box.classList.add("show");
+  }
+  $("xfer").addEventListener("click", e => {
+    const b = e.target.closest("[data-x]"); if (!b) return;
+    const id = Number($("xfer").dataset.id);
+    if (b.dataset.x === "open") post("/api/phone", { action: "open_file", id });
+    if (b.dataset.x === "folder") post("/api/phone", { action: "show_file", id });
+    xferHidden.add(id);
+    renderTransfer(S.phone || {});
+  });
+
+  let callKey = "";
+  function renderCall(d) {
+    const c = d && d.call, bar = $("callbar");
+    bar.classList.toggle("show", !!c);
+    if (!c) { callKey = ""; return; }
+    const key = JSON.stringify(c) + (c.event === "talking" ? Math.floor(Date.now() / 1000) : "");
+    if (key === callKey) return;
+    callKey = key;
+    bar.className = "banner callbar show " + c.event;
+    const who = c.name || c.number || "Unknown number";
+    $("clabel").textContent = c.event === "ringing" ? "Incoming call" + (c.name && c.number ? " · " + c.number : "")
+      : c.event === "talking" ? "On a call · " + mmss(Date.now() / 1000 - c.since) : "Missed call" + (c.name && c.number ? " · " + c.number : "");
+    $("cname").textContent = who;
+    const av = $("cav");
+    av.style.backgroundImage = c.photo ? `url(/api/phone-icon?k=${encodeURIComponent(c.photo)})` : "";
+    av.textContent = c.photo ? "" : (c.event === "missed" ? "✆" : (c.name ? c.name.slice(0, 1).toUpperCase() : "✆"));
+    $("cmute").hidden = !(c.event === "ringing" && d.can_mute);
+  }
+  $("cmute").addEventListener("click", () => { $("cmute").textContent = "🔕 Silenced"; post("/api/phone", { action: "mute" }); });
+  $("chide").addEventListener("click", () => { $("callbar").classList.remove("show"); phoneAction({ action: "hide_call" }); });
+  $("stopring").addEventListener("click", () => { $("findpc").classList.remove("show"); phoneAction({ action: "stop_ring" }); });
+
   // ---------- settings ----------
   // opens the settings page in your normal browser (typing in the wallpaper itself is awkward)
   document.addEventListener("click", e => {
@@ -752,12 +991,12 @@
 
   // ---------- which cards show, and how it looks ----------
   const WIDGET_EL = { clock: "clockbox", quote: "quote", weather: "weather", countdown: "cd", gmail: "gmail",
-                      calendar: "cal", media: "np", todo: "todo", system: "sys" };
+                      calendar: "cal", media: "np", todo: "todo", system: "sys", phone: "phone" };
   let particlesOn = true;
 
   // ---------- layout: which column each card is in, and in what order ----------
-  const CARD_EL = { weather: "weather", countdown: "cd", gmail: "gmail", calendar: "cal", media: "np", todo: "todo", system: "sys" };
-  const DEFAULT_LAYOUT = [["weather", "countdown"], ["gmail", "calendar"], ["media", "todo", "system"]];
+  const CARD_EL = { weather: "weather", countdown: "cd", phone: "phone", gmail: "gmail", calendar: "cal", media: "np", todo: "todo", system: "sys" };
+  const DEFAULT_LAYOUT = [["weather", "countdown", "phone"], ["gmail", "calendar"], ["media", "todo", "system"]];
   const COLS = [...document.querySelectorAll(".grid > .col")];
   let layoutKey = "", editing = false, layoutHoldUntil = 0;
   function applyLayout(layout) {
@@ -840,7 +1079,9 @@
 
   function applyLook() {
     const W = S.widgets || {}, L = { ...LOOK, ...(S.look || {}) };
-    for (const [k, id] of Object.entries(WIDGET_EL)) $(id).classList.toggle("off", W[k] === false);
+    // the phone card only shows once the phone link is on, so people without a phone see no change
+    const phoneOff = !(S.phone && S.phone.on);
+    for (const [k, id] of Object.entries(WIDGET_EL)) $(id).classList.toggle("off", W[k] === false || (k === "phone" && phoneOff));
     // drop empty columns and let the rest share the width
     let cols = 0;
     document.querySelectorAll(".grid > .col").forEach(col => {
@@ -869,7 +1110,7 @@
         if (window.pageVersion && S.page_version !== window.pageVersion && document.activeElement !== $("addinput")) { location.reload(); return; }
         window.pageVersion = S.page_version;
       }
-      renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem();
+      renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem(); renderPhone();
       applyLayout(S.layout);
       applyLook();
       $("status").textContent = (S.updated ? "updated " + S.updated.slice(11, 16) : "") +

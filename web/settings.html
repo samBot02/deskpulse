@@ -91,6 +91,15 @@
     border: 1px solid var(--edge); padding: 10px 18px; border-radius: 12px; transition: all .3s; font-size: 14px; pointer-events: none; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
   footer { color: var(--faint); font-size: 13px; text-align: center; margin-top: 26px; line-height: 1.8; }
+  .warn { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; font-size: 14px;
+    background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.3); color: #fde68a; }
+  .warn span { flex: 1; }
+  .item.hl { background: rgba(61,220,132,.1); border: 1px solid rgba(61,220,132,.35); }
+  .code { font-family: ui-monospace, Consolas, monospace; font-size: 15px; letter-spacing: .12em; color: var(--text);
+    background: rgba(255,255,255,.1); padding: 1px 7px; border-radius: 6px; }
+  pre.log { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.35); color: var(--faint);
+    font-size: 12px; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  .note { font-size: 13px; color: var(--faint); margin-top: 10px; }
   footer code { color: var(--muted); }
 </style>
 </head>
@@ -133,6 +142,52 @@
     <div style="display:flex;align-items:end;gap:10px"><label style="flex:1">Arrange cards: drag them on the wallpaper with the ✥ button (bottom right), or use the arrows here</label>
       <button class="ghost small" id="layoutreset" style="margin-bottom:6px">Reset</button></div>
     <div class="layout" id="layout"></div>
+  </section>
+
+  <!-- phone -->
+  <section id="phonesec">
+    <h2><span class="ic" style="background:#3ddc84">📱</span>Phone <span class="pill" id="phpill"></span></h2>
+    <p class="desc">See your Android phone's battery, notifications and calls on the wallpaper, read and send texts, reply to messages,
+      share the clipboard, send files and links both ways, and ring it when it's lost.
+      It connects over your own Wi-Fi with the free <b>KDE Connect</b> app. Nothing goes through the internet, and only a phone you pair can connect.</p>
+    <div id="phoff"><button id="phstart">Turn on the phone link</button></div>
+    <div id="phon" class="hidden">
+      <ol class="steps">
+        <li>Install <b>KDE Connect</b> on your phone: <a href="https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp" target="_blank">Google Play</a> or <a href="https://f-droid.org/packages/org.kde.kdeconnect_tp/" target="_blank">F-Droid</a>.</li>
+        <li>Connect your phone to the same Wi-Fi as this PC and open the app.</li>
+        <li>Your phone shows up below: click <b>Pair</b>. Or, in the app, tap <b id="phname2">this PC</b> and tap <b>Pair</b>. Check that both screens show the same code.</li>
+        <li>In the app, open this PC and allow what you want shared: notifications need "Notification sync", texts need "SMS" and its permissions, names need "Contacts".</li>
+      </ol>
+      <div id="phopen" class="hidden" style="margin:6px 0 4px"><a href="/phone" target="_blank"><button class="small">Open the Phone page</button></a>
+        <span style="font-size:13px;margin-left:8px;color:var(--muted)">Texts, replies, and sending files</span></div>
+      <div class="msg bad" id="pherr"></div>
+      <div id="phwarn"></div>
+      <div class="list" id="phlist"></div>
+      <div class="msg" id="phmsg"></div>
+      <label>Sharing</label>
+      <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
+        <div class="tile" id="phclip" title="Copy on one, paste on the other. Passwords copied from password managers are never sent.">📋 Share the clipboard with the phone<span class="sw"></span></div>
+        <div class="tile" id="phlinks" title="When you share a link from the phone to this PC, open it in your browser straight away">🔗 Open links from the phone right away<span class="sw"></span></div>
+      </div>
+      <p class="note" id="phdl"></p>
+      <label>Privacy</label>
+      <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))"><div class="tile" id="phhide">🙈 Hide message text on the wallpaper<span class="sw"></span></div></div>
+      <details>
+        <summary>Phone not showing up?</summary>
+        <ol class="steps">
+          <li>Check both are on the same Wi-Fi (not a guest network), and KDE Connect is open on the phone.</li>
+          <li>Click <button class="ghost small" id="phrefresh">Search again</button>, or in the app tap ⋮ → <b>Refresh</b>.</li>
+          <li>Still nothing? In the app, tap ⋮ → <b>Add devices by IP</b> and enter <b id="phips">this PC's address</b>.
+            Or type your phone's address here (on the phone: Settings → Wi-Fi → your network):</li>
+        </ol>
+        <div class="row">
+          <div><input id="phip" placeholder="e.g. 192.168.1.23" autocomplete="off"></div>
+          <div class="shrink"><button class="ghost" id="phipbtn">Connect</button></div>
+        </div>
+        <pre class="log" id="phlog"></pre>
+        <div style="margin-top:12px"><button class="danger small" id="phstop">Turn off the phone link</button></div>
+      </details>
+    </div>
   </section>
 
   <!-- weather -->
@@ -254,12 +309,13 @@
   function pill(id, text, cls) { const p = $(id); p.textContent = text; p.className = "pill " + (cls || ""); }
 
   const WIDGETS = [["clock", "🕒 Clock & date"], ["quote", "💬 Daily quote"], ["weather", "☀️ Weather"], ["gmail", "✉️ Gmail"],
-    ["calendar", "📅 Calendar"], ["countdown", "⏳ Countdowns"], ["media", "🎵 Now playing"], ["todo", "✓ To-do list"], ["system", "⚡ Battery & system"]];
+    ["calendar", "📅 Calendar"], ["countdown", "⏳ Countdowns"], ["media", "🎵 Now playing"], ["todo", "✓ To-do list"], ["system", "⚡ Battery & system"],
+    ["phone", "📱 Phone"]];
   const EFFECTS = [["aurora", "🌌 Moving colours"], ["particles", "✨ Floating stars"], ["seconds", "⏱️ Show seconds"]];
   const tile = (k, label, on, kind) => `<div class="tile ${on ? "on" : ""}" data-${kind}="${k}">${label}<span class="sw"></span></div>`;
 
   const CARD_NAMES = { weather: "☀️ Weather", countdown: "⏳ Countdowns", gmail: "✉️ Gmail", calendar: "📅 Calendar",
-    media: "🎵 Now playing", todo: "✓ To-do list", system: "⚡ Battery & system" };
+    media: "🎵 Now playing", todo: "✓ To-do list", system: "⚡ Battery & system", phone: "📱 Phone" };
   function renderLayout() {
     const L = S.layout, wd = S.widgets || {};
     $("layout").innerHTML = L.map((col, ci) => `<div class="lcol"><div class="h">${["Left", "Middle", "Right"][ci]}</div>` +
@@ -324,6 +380,8 @@
     if (!c.ical_urls.length) pill("cpill", "Not connected");
     else if (S.errors.calendar) pill("cpill", "Problem", "bad");
     else pill("cpill", c.ical_urls.length === 1 ? "Connected" : `${c.ical_urls.length} calendars`, "ok");
+
+    renderPhone();
 
     // countdowns
     $("cdlist").innerHTML = (S.countdowns || []).map((d, i) =>
@@ -446,6 +504,95 @@
     const b = e.target.closest("[data-rmcd]"); if (!b) return;
     save({ countdowns: S.countdowns.filter((_, i) => i !== +b.dataset.rmcd) });
   });
+
+  // ---- phone
+  function ago(sec) {
+    const m = Math.round((Date.now() / 1000 - sec) / 60);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} days ago`;
+  }
+  function renderPhone() {
+    const P = S.phone || {}, devs = P.devices || [];
+    $("phoff").classList.toggle("hidden", !!P.enabled);
+    $("phon").classList.toggle("hidden", !P.enabled);
+    $("phname2").textContent = P.name || "this PC";
+    $("phips").textContent = (P.ips || []).join(" or ") || "this PC's address";
+    const paired = devs.filter(d => d.pair === "paired");
+    if (!P.enabled) pill("phpill", "Off");
+    else if (P.error) pill("phpill", "Problem", "bad");
+    else if (paired.some(d => d.connected)) pill("phpill", "Connected", "ok");
+    else if (paired.length) pill("phpill", "Not connected");
+    else pill("phpill", "Not paired yet");
+    $("pherr").textContent = P.error || "";
+    const N = P.network, warn = [];
+    if (N) {
+      for (const n of N.profiles || []) if (n.category === "Public")
+        warn.push(`<div class="warn"><span>Windows treats <b>${esc(n.name)}</b> as a <b>Public</b> network, so it blocks your phone. If this is your home Wi-Fi, make it Private.</span>
+          <button class="small" data-fix="private" data-index="${n.index}">Make it Private</button></div>`);
+      if (N.firewall === false)
+        warn.push(`<div class="warn"><span>Windows Firewall isn't letting your phone in yet.</span><button class="small" data-fix="firewall">Allow it</button></div>`);
+    }
+    $("phwarn").innerHTML = warn.join("");
+    const dv = d => `data-dev="${esc(d.id)}"`;
+    $("phlist").innerHTML = devs.map(d => {
+      const icon = d.type === "tablet" ? "📲" : d.type === "phone" ? "📱" : "💻";
+      if (d.pair === "paired") {
+        const b = d.battery && d.battery.charge >= 0 ? ` · 🔋 ${d.battery.charge}%${d.battery.charging ? " ⚡" : ""}` : "";
+        return `<div class="item"><div class="grow"><div class="t">${icon} ${esc(d.name)}</div>
+          <div class="s">${d.connected ? "Connected" + b : "Not connected" + (d.last_seen ? " · last seen " + ago(d.last_seen) : "")}</div></div>
+          ${d.connected ? `<button class="ghost small" data-ph="ring" ${dv(d)}>Ring</button>` : ""}
+          <button class="danger small" data-ph="unpair" ${dv(d)}>Unpair</button></div>`;
+      }
+      if (d.pair === "incoming") return `<div class="item hl"><div class="grow"><div class="t">${icon} ${esc(d.name)} wants to pair</div>
+          <div class="s">${d.code ? `Check your phone shows the same code: <span class="code">${esc(d.code)}</span>` : "Accept to connect it to DeskPulse."}</div></div>
+          <button class="small" data-ph="accept" ${dv(d)}>Accept</button><button class="ghost small" data-ph="reject" ${dv(d)}>Reject</button></div>`;
+      if (d.pair === "requested") return `<div class="item hl"><div class="grow"><div class="t">${icon} ${esc(d.name)}</div>
+          <div class="s">Now tap <b>Accept</b> on your phone.${d.code ? ` Its code should be <span class="code">${esc(d.code)}</span>` : ""}</div></div></div>`;
+      return `<div class="item"><div class="grow"><div class="t">${icon} ${esc(d.name)}</div><div class="s">Found on your network${d.ip ? " · " + esc(d.ip) : ""}</div></div>
+          <button class="small" data-ph="pair" ${dv(d)}>Pair</button></div>`;
+    }).join("") || (P.error ? "" : `<div class="item"><div class="grow"><div class="t">Looking for your phone…</div>
+      <div class="s">Open KDE Connect on your phone. It should appear here within a few seconds.</div></div></div>`);
+    $("phhide").classList.toggle("on", !!P.hide_text);
+    $("phclip").classList.toggle("on", !!P.clipboard);
+    $("phlinks").classList.toggle("on", !!P.open_links);
+    $("phopen").classList.toggle("hidden", !paired.length);
+    $("phdl").innerHTML = `Files from your phone are saved in <b>${esc(P.download_dir || "Downloads")}</b>. On Android 10 and later, to send the phone's clipboard to this PC, use "Send clipboard" in KDE Connect's notification.`;
+    $("phlog").textContent = (P.log || []).join("\n") || "No activity yet.";
+  }
+  async function phoneAct(body, okText) {
+    msg("phmsg", "");
+    try { const j = await api("/api/phone", body); if (okText) msg("phmsg", okText, true); await load(); return j; }
+    catch (e) { msg("phmsg", e.message, false); }
+  }
+  $("phstart").addEventListener("click", async () => {
+    const b = $("phstart"); b.disabled = true; b.textContent = "Starting…";
+    await phoneAct({ action: "enable", on: true });
+    b.disabled = false; b.textContent = "Turn on the phone link";
+  });
+  $("phstop").addEventListener("click", () => phoneAct({ action: "enable", on: false }));
+  $("phrefresh").addEventListener("click", () => phoneAct({ action: "refresh" }, "Searching… open KDE Connect on your phone."));
+  $("phipbtn").addEventListener("click", () => phoneAct({ action: "add_ip", ip: $("phip").value }, "Sent. If the phone has KDE Connect open, it appears above in a few seconds."));
+  $("phip").addEventListener("keydown", e => { if (e.key === "Enter") $("phipbtn").click(); });
+  $("phhide").addEventListener("click", () => phoneAct({ action: "hide_text", on: !$("phhide").classList.contains("on") }));
+  $("phclip").addEventListener("click", () => phoneAct({ action: "clipboard", on: !$("phclip").classList.contains("on") }));
+  $("phlinks").addEventListener("click", () => phoneAct({ action: "open_links", on: !$("phlinks").classList.contains("on") }));
+  $("phlist").addEventListener("click", e => {
+    const b = e.target.closest("[data-ph]"); if (!b) return;
+    const a = b.dataset.ph, device = b.dataset.dev;
+    if (a === "unpair" && !confirm("Unpair this phone? You can pair it again any time.")) return;
+    b.disabled = true;
+    phoneAct({ action: a, device }, a === "ring" ? "Ringing your phone…" : a === "pair" ? "Pairing request sent. Accept it on your phone." : "");
+  });
+  $("phwarn").addEventListener("click", e => {
+    const b = e.target.closest("[data-fix]"); if (!b) return;
+    phoneAct({ action: "fix", kind: b.dataset.fix, index: b.dataset.index ? +b.dataset.index : undefined },
+      "Windows will ask for permission. Click Yes, then wait a few seconds.");
+  });
+  // check often while a phone is being paired
+  setInterval(() => {
+    const P = (S && S.phone) || {};
+    const busy = P.enabled && !document.hidden && ((P.devices || []).every(d => d.pair !== "paired") || (P.devices || []).some(d => d.pair === "incoming" || d.pair === "requested"));
+    if (busy) load();
+  }, 2000);
 
   // ---- load
   async function load() {

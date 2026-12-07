@@ -288,7 +288,7 @@ class UpdateCheckTests(unittest.TestCase):
         return server.state["update"]
 
     def release(self, tag, **kw):
-        r = {"tag_name": tag, "html_url": f"https://github.com/samBot02/deskpulse/releases/tag/{tag}"}
+        r = {"tag_name": tag, "html_url": f"{server.RELEASES_PAGE}tag/{tag}"}
         r.update(kw)
         return r
 
@@ -302,6 +302,7 @@ class UpdateCheckTests(unittest.TestCase):
     def test_ignores_prerelease_and_odd_links(self):
         self.assertIsNone(self.check(self.release("v9.0.0", prerelease=True)))
         self.assertIsNone(self.check({"tag_name": "v9.0.0", "html_url": "https://evil.example/x"}))
+        self.assertIsNone(self.check({"tag_name": "v9.0.0", "html_url": "https://github.com/someone/else/releases/tag/v9.0.0"}))
         self.assertIsNone(self.check(self.release("nightly")))
 
     def test_no_releases_clears_an_old_error(self):

@@ -5,7 +5,8 @@
 #   1. Makes sure Python 3.10+ is installed (installs Python 3.12 with winget if not)
 #   2. Installs the Python packages DeskPulse needs (calendar + now-playing support)
 #   3. Copies DeskPulse to %LOCALAPPDATA%\Programs\DeskPulse
-#   4. Adds DeskPulse to the Start menu and starts it as soon as you sign in (a Task Scheduler task)
+#   4. Adds DeskPulse to the Start menu, starts it as soon as you sign in (a Task Scheduler task), and lets
+#      your phone through Windows Firewall on home (private) networks, for the phone link
 #   5. Installs Lively Wallpaper (free, open source) if needed and sets DeskPulse as your wallpaper
 #   6. Opens the settings page so you can connect Gmail, Google Calendar and your city
 
@@ -71,7 +72,7 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" 
 Start-Sleep -Milliseconds 500
 if ((Resolve-Path $Src).Path -ne $Dest) {
     New-Item -ItemType Directory -Force $Dest | Out-Null
-    foreach ($item in 'server.py', 'credstore.py', 'requirements.txt', 'uninstall.ps1', 'uninstall.bat', 'web', 'lively', 'LICENSE', 'README.md') {
+    foreach ($item in 'server.py', 'credstore.py', 'phone.py', 'requirements.txt', 'uninstall.ps1', 'uninstall.bat', 'web', 'lively', 'LICENSE', 'README.md') {
         $p = Join-Path $Src $item
         if (Test-Path $p) { Copy-Item $p $Dest -Recurse -Force }
     }
@@ -100,12 +101,41 @@ $startup = [Environment]::GetFolderPath('Startup')
 $programs = [Environment]::GetFolderPath('Programs')
 Remove-Item (Join-Path $startup 'Unread Wallpaper.lnk') -ErrorAction SilentlyContinue   # older version
 New-Shortcut (Join-Path $programs "$AppName.lnk") "`"$Dest\server.py`" --open-settings" 'DeskPulse settings'
+# Explorer's right-click "Send to" menu: sends the chosen files to your paired phone
+New-Shortcut (Join-Path ([Environment]::GetFolderPath('SendTo')) "Phone ($AppName).lnk") "`"$Dest\server.py`" --send-to-phone" 'Send to your phone with DeskPulse'
 # a sign-in task starts right away (the Startup folder waits a while); it falls back to a Startup shortcut itself
 $auto = Start-Process $PythonW -ArgumentList "`"$Dest\server.py`" --autostart on" -WorkingDirectory $Dest -Wait -PassThru
 if ($auto.ExitCode -eq 0) {
     Ok "DeskPulse will start as soon as you sign in. Find 'DeskPulse' in the Start menu to open settings."
 } else {
     Warn "Couldn't set DeskPulse to start at sign-in (details in $DataDir\deskpulse.log)."
+}
+
+# ---------------------------------------------------------------- firewall (phone link)
+# The phone link talks to the KDE Connect app on your phone over your own Wi-Fi (ports 1714-1764).
+# Allow that on home/work (private) networks only. Also remove any block rule Windows made for this
+# Python if someone clicked Cancel on a firewall prompt before. This needs admin rights once.
+Step "Letting your phone reach DeskPulse through Windows Firewall"
+if (Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue) {
+    Ok "Already allowed"
+} else {
+    $py = $PythonW.Replace("'", "''")
+    $fw = "`$py = '$py'; " +
+          "Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; " +
+          "New-NetFirewallRule -DisplayName 'DeskPulse phone link (TCP)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 1714-1764 -Profile Private,Domain | Out-Null; " +
+          "New-NetFirewallRule -DisplayName 'DeskPulse phone link (UDP)' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 1714-1764 -Profile Private,Domain | Out-Null; " +
+          "Get-NetFirewallApplicationFilter -Program `$py -ErrorAction SilentlyContinue | Get-NetFirewallRule | " +
+          "Where-Object { `$_.Direction -eq 'Inbound' -and `$_.Action -eq 'Block' } | Remove-NetFirewallRule"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($fw))
+    Warn "Windows will ask for permission once - click Yes. (Skip it if you won't connect a phone.)"
+    try {
+        Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', $enc
+    } catch {}
+    if (Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue) {
+        Ok "Done (home and work networks only)"
+    } else {
+        Warn "Skipped. You can allow it later in Settings > Phone."
+    }
 }
 
 # ---------------------------------------------------------------- start it
@@ -157,7 +187,7 @@ Step "Opening settings"
 Start-Process "http://127.0.0.1:$Port/settings"
 Write-Host ""
 Write-Host "  All done!" -ForegroundColor Green
-Write-Host "  Connect Gmail, Google Calendar and your city in the settings page that just opened."
+Write-Host "  Connect Gmail, Google Calendar, your city and your phone in the settings page that just opened."
 Write-Host "  Open it again any time from the gear on the wallpaper, or 'DeskPulse' in the Start menu."
 Write-Host "  To uninstall: run uninstall.bat in $Dest"
 Write-Host ""

@@ -16,5 +16,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install icalendar recurring-ical-events
+      - run: python -m pip install icalendar recurring-ical-events cryptography zeroconf
       - run: python -m unittest -v

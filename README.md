@@ -51,7 +51,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 - **Your Gmail app password** is stored in **Windows Credential Manager**, which encrypts it with your Windows account. It's never written to a file. DeskPulse only reads mail headers (sender and subject), and it marks an email as read only when you click ✓.
 - **Your settings and to-do list** are kept in `%APPDATA%\DeskPulse`, never in the app folder.
 - **Only your own PC can use the app:** it listens on `127.0.0.1` only, refuses requests from other websites, and checks the `Host` header so a malicious site can't use DNS tricks to read your data.
-- **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed) and [Open-Meteo](https://open-meteo.com) for the weather in your chosen city.
+- **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed), [Open-Meteo](https://open-meteo.com) for the weather in your chosen city, and GitHub twice a day to see if a new version of DeskPulse is out (it sends only the version number; you can turn this off at the bottom of the settings page).
 - An app password can be revoked any time at <https://myaccount.google.com/apppasswords>. A calendar's secret address can be reset in Google Calendar.
 
 ## Uninstall

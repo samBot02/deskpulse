@@ -111,6 +111,10 @@ class SettingsTests(TempDataDir):
         self.assertEqual(look["theme"], "auto")
         self.assertEqual(look["size"], "large")
 
+    def test_check_updates_setting(self):
+        server.save_settings({"check_updates": 0})
+        self.assertIs(server.load_config()["check_updates"], False)
+
     def test_countdown_needs_date(self):
         with self.assertRaises(ValueError):
             server.save_settings({"countdowns": [{"label": "Trip", "date": "soon"}]})
@@ -179,6 +183,36 @@ class GmailTests(unittest.TestCase):
         self.assertEqual(count, 50)
         self.assertEqual(shown, [])
         self.assertEqual(fake.fetched, [])
+
+
+class UpdateCheckTests(unittest.TestCase):
+    def check(self, release, current="1.1.0", enabled=True):
+        with mock.patch.object(server, "VERSION", current), mock.patch.object(server, "http_json", return_value=release):
+            server.poll_updates({"check_updates": enabled})
+        return server.state["update"]
+
+    def release(self, tag, **kw):
+        r = {"tag_name": tag, "html_url": f"https://github.com/samBot02/deskpulse/releases/tag/{tag}"}
+        r.update(kw)
+        return r
+
+    def test_newer(self):
+        self.assertEqual(self.check(self.release("v1.10.0"), current="1.9.3")["version"], "1.10.0")
+
+    def test_same_or_older(self):
+        self.assertIsNone(self.check(self.release("v1.1.0")))
+        self.assertIsNone(self.check(self.release("v1.0.9")))
+
+    def test_ignores_prerelease_and_odd_links(self):
+        self.assertIsNone(self.check(self.release("v9.0.0", prerelease=True)))
+        self.assertIsNone(self.check({"tag_name": "v9.0.0", "html_url": "https://evil.example/x"}))
+        self.assertIsNone(self.check(self.release("nightly")))
+
+    def test_can_be_turned_off(self):
+        with mock.patch.object(server, "http_json") as h:
+            server.poll_updates({"check_updates": False})
+        h.assert_not_called()
+        self.assertIsNone(server.state["update"])
 
 
 class HttpSecurityTests(TempDataDir):

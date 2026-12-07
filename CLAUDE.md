@@ -31,7 +31,7 @@ A live, interactive Windows wallpaper. A small local Python server provides the 
 - Never write the app password to a file. Never commit `config.json`, `notes.txt`, emails, calendar URLs (`private-…`) or other personal data. Scan before pushing.
 
 ## Config keys (`config.json`)
-`name`, `gmail{address,query,previews}`, `weather{city,place,latitude,longitude,units}`, `calendar{ical_urls,days_ahead}`, `countdowns[{label,date,time?}]`, `widgets{clock,quote,weather,countdown,gmail,calendar,media,todo,system}`, `look{theme,clock,seconds,aurora,particles,size}`, `layout` (3 column lists of card keys), `port`, `poll_seconds`. Defaults live in `DEFAULT_CONFIG`; `load_config()` merges dicts one level deep.
+`name`, `gmail{address,query,previews}`, `weather{city,place,latitude,longitude,units}`, `calendar{ical_urls,days_ahead}`, `countdowns[{label,date,time?}]`, `widgets{clock,quote,weather,countdown,gmail,calendar,media,todo,system}`, `look{theme,clock,seconds,aurora,particles,size}`, `layout` (3 column lists of card keys), `port`, `poll_seconds`, `check_updates` (GitHub releases check every 12 h; result in `state["update"]`). Defaults live in `DEFAULT_CONFIG`; `load_config()` merges dicts one level deep.
 
 ## Commits
 Make small, descriptive commits on `main` and push to `origin`. Update `README.md` when a feature changes something users see.

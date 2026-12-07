@@ -9,7 +9,8 @@ Serves the wallpaper on http://127.0.0.1:8765, the settings page on /settings, a
   * Media      what is playing in Spotify / browser / any app (Windows media controls)
   * Notes      the to-do list
   * Countdowns
-  * Phone      your Android phone's battery, notifications and calls, over your own Wi-Fi (phone.py)
+  * Phone      your Android phone over your own Wi-Fi (phone.py): battery, notifications and replies,
+               calls, texts, a shared clipboard, and files and links both ways
 
 Your settings and to-do list live in %APPDATA%/DeskPulse (never in this folder), and the
 Gmail app password lives in Windows Credential Manager.
@@ -28,7 +29,9 @@ import json
 import logging
 import logging.handlers
 import os
+import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -75,7 +78,7 @@ DEFAULT_CONFIG = {
     "countdowns": [],
     "name": "",
     # the phone link (phone.py) stays off until it's turned on in Settings
-    "phone": {"enabled": False, "hide_text": False},
+    "phone": {"enabled": False, "hide_text": False, "clipboard": True, "open_links": True},
     # which cards show on the wallpaper
     "widgets": {"clock": True, "quote": True, "weather": True, "countdown": True, "gmail": True,
                 "calendar": True, "media": True, "todo": True, "system": True, "phone": True},
@@ -878,6 +881,9 @@ def phone_state(cfg):
     if cfg["phone"].get("hide_text") and s.get("device"):
         for n in s["device"]["notifications"]:
             n["text"] = ""
+        for t in s["transfers"]:
+            if t["kind"] == "text":
+                t["name"] = ""
     return s
 
 
@@ -957,16 +963,334 @@ def phone_fix(kind, index=None):
     _net["t"] = 0
 
 
-def phone_action(body):
-    """Everything the wallpaper and Settings can ask of the phone link (POST /api/phone)."""
+def downloads_folder():
+    """Where files from the phone go: the user's Downloads folder (wherever they've moved it)."""
+    if os.name == "nt":
+        try:
+            class GUID(ctypes.Structure):
+                _fields_ = [("a", wt.DWORD), ("b", wt.WORD), ("c", wt.WORD), ("d", ctypes.c_ubyte * 8)]
+            downloads = GUID(0x374DE290, 0x123F, 0x4565, (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B))
+            path = ctypes.c_wchar_p()
+            if ctypes.WinDLL("shell32").SHGetKnownFolderPath(ctypes.byref(downloads), 0, None, ctypes.byref(path)) == 0:
+                folder = path.value
+                ctypes.WinDLL("ole32").CoTaskMemFree(path)
+                if folder:
+                    return folder
+        except Exception:
+            pass
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
+class Clipboard:
+    """Shares the clipboard with the phone: watches the Windows clipboard for new text, and puts text
+    from the phone on it. Text that password managers mark as private is never sent."""
+    CF_UNICODETEXT = 13
+
+    def __init__(self):
+        self.q = queue.Queue()
+        if os.name == "nt":
+            threading.Thread(target=self._run, name="clipboard", daemon=True).start()
+
+    def put(self, text):
+        self.q.put(text)
+
+    def _api(self):
+        u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        u.CreateWindowExW.restype = wt.HWND
+        u.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+        u.OpenClipboard.argtypes = [wt.HWND]
+        u.GetClipboardData.argtypes, u.GetClipboardData.restype = [wt.UINT], wt.HANDLE
+        u.SetClipboardData.argtypes, u.SetClipboardData.restype = [wt.UINT, wt.HANDLE], wt.HANDLE
+        u.IsClipboardFormatAvailable.argtypes = [wt.UINT]
+        u.RegisterClipboardFormatW.argtypes, u.RegisterClipboardFormatW.restype = [wt.LPCWSTR], wt.UINT
+        u.GetClipboardSequenceNumber.restype = wt.DWORD
+        k.GlobalAlloc.argtypes, k.GlobalAlloc.restype = [wt.UINT, ctypes.c_size_t], wt.HANDLE
+        k.GlobalLock.argtypes, k.GlobalLock.restype = [wt.HANDLE], ctypes.c_void_p
+        k.GlobalUnlock.argtypes = [wt.HANDLE]
+        k.GlobalFree.argtypes = [wt.HANDLE]
+        k.GlobalSize.argtypes, k.GlobalSize.restype = [wt.HANDLE], ctypes.c_size_t
+        return u, k
+
+    def _open(self, u, hwnd):
+        for _ in range(10):            # another app may be holding it for a moment
+            if u.OpenClipboard(hwnd):
+                return True
+            time.sleep(0.03)
+        return False
+
+    def _read(self, u, k, hwnd, private, history):
+        if not self._open(u, hwnd):
+            return None
+        try:
+            if any(u.IsClipboardFormatAvailable(f) for f in private):
+                return None
+            if u.IsClipboardFormatAvailable(history):         # "don't keep this in clipboard history" = a password
+                h = u.GetClipboardData(history)
+                p = k.GlobalLock(h) if h else None
+                if p:
+                    allowed = ctypes.c_uint32.from_address(p).value
+                    k.GlobalUnlock(h)
+                    if not allowed:
+                        return None
+            h = u.GetClipboardData(self.CF_UNICODETEXT)
+            p = k.GlobalLock(h) if h else None
+            if not p:
+                return None
+            try:
+                return ctypes.wstring_at(p, k.GlobalSize(h) // 2).split("\0", 1)[0]
+            finally:
+                k.GlobalUnlock(h)
+        finally:
+            u.CloseClipboard()
+
+    def _write(self, u, k, hwnd, text):
+        data = text.encode("utf-16-le") + b"\0\0"
+        if not self._open(u, hwnd):
+            return
+        try:
+            u.EmptyClipboard()
+            h = k.GlobalAlloc(0x0002, len(data))               # GMEM_MOVEABLE
+            p = k.GlobalLock(h) if h else None
+            if not p:
+                return
+            ctypes.memmove(p, data, len(data))
+            k.GlobalUnlock(h)
+            if not u.SetClipboardData(self.CF_UNICODETEXT, h):
+                k.GlobalFree(h)
+        finally:
+            u.CloseClipboard()
+
+    def _run(self):
+        u, k = self._api()
+        hwnd = u.CreateWindowExW(0, "STATIC", "DeskPulse clipboard", 0, 0, 0, 0, 0, wt.HWND(-3), None, None, None)
+        private = [u.RegisterClipboardFormatW(n) for n in ("ExcludeClipboardContentFromMonitorProcessing",
+                                                            "Clipboard Viewer Ignore")]
+        history = u.RegisterClipboardFormatW("CanIncludeInClipboardHistory")
+        seq = u.GetClipboardSequenceNumber()
+        while True:
+            try:
+                text = self.q.get(timeout=0.7)
+            except queue.Empty:
+                text = None
+            try:
+                if text is not None:
+                    self._write(u, k, hwnd, text)
+                    seq = u.GetClipboardSequenceNumber()
+                    continue
+                now = u.GetClipboardSequenceNumber()
+                if now == seq:
+                    continue
+                seq = now
+                if phone_link and phone_link.running and phone_link.clipboard_on:
+                    copied = self._read(u, k, hwnd, private, history)
+                    if copied:
+                        phone_link.set_clipboard(copied)
+            except Exception as e:
+                set_error("phone_clipboard", str(e))
+
+
+clipboard = None
+
+
+def phone_shared(kind, item):
+    """The phone shared something with this PC (called by phone.py)."""
+    if kind == "text" and clipboard:
+        clipboard.put(item["text"])
+    elif kind == "link" and os.name == "nt" and load_config()["phone"].get("open_links", True):
+        os.startfile(item["url"])           # phone.py only passes plain http(s) web links
+
+
+def phone_open_received(tid, how):
+    """Open a file or link from the phone, or show the file in its folder. The path comes from phone.py,
+    which built it when the file arrived; files that could run code are only ever shown, never opened."""
+    item = phone_link.received(int(tid))
+    if not item:
+        raise ValueError("That isn't on the list any more")
+    kind, target = item
+    if kind == "link":
+        os.startfile(target)
+        return
+    if not os.path.exists(target):
+        raise ValueError("That file was moved or deleted")
+    if how == "open" and os.path.splitext(target)[1].lower() not in phone.RISKY_EXT:
+        os.startfile(target)
+    else:
+        subprocess.Popen(f'explorer /select,"{target}"')
+
+
+# files picked on the Phone page come in as chunks, go into a temporary folder, then to the phone
+OUTBOX = os.path.join(tempfile.gettempdir(), "DeskPulse-outbox")
+UPLOAD_MAX = 4 * 1024 ** 3
+uploads, uploads_lock = {}, threading.Lock()
+
+
+def phone_upload(body):
+    a = str(body.get("action", ""))
+    with uploads_lock:
+        for tok in [t for t, u in uploads.items() if time.time() - u["time"] > 1800]:
+            _drop_upload(tok)
+        if a == "start":
+            name = phone.safe_filename(str(body.get("name", ""))[:300])
+            size = int(body.get("size", -1))
+            if not 0 <= size <= UPLOAD_MAX:
+                raise ValueError("Files up to 4 GB can be sent")
+            if len(uploads) >= 50:
+                raise ValueError("Too many files at once")
+            tok = secrets.token_hex(12)
+            folder = os.path.join(OUTBOX, tok)
+            os.makedirs(folder)
+            path = os.path.join(folder, name)
+            open(path, "wb").close()
+            uploads[tok] = {"path": path, "name": name, "size": size, "got": 0, "time": time.time()}
+            return {"token": tok}
+        u = uploads.get(str(body.get("token", "")))
+        if a == "chunk":
+            if not u:
+                raise ValueError("That upload expired. Try again.")
+            data = base64.b64decode(str(body.get("data", "")), validate=True)
+            if int(body.get("offset", -1)) != u["got"] or u["got"] + len(data) > u["size"]:
+                raise ValueError("Upload out of order")
+            with open(u["path"], "ab") as f:
+                f.write(data)
+            u["got"] += len(data)
+            u["time"] = time.time()
+            return {"got": u["got"]}
+        if a == "send":
+            toks = [str(t) for t in body.get("tokens") or []][:50]
+            ready = [uploads[t] for t in toks if t in uploads and uploads[t]["got"] == uploads[t]["size"]]
+            if not ready or len(ready) != len(toks):
+                raise ValueError("The files didn't finish uploading. Try again.")
+            for t in toks:
+                del uploads[t]
+        elif a == "cancel":
+            if u:
+                _drop_upload(str(body["token"]))
+            return {}
+        else:
+            raise ValueError("unknown action")
+    try:
+        ids = phone_link.send_files([(x["path"], x["name"], True) for x in ready])
+    except Exception:
+        for x in ready:
+            shutil.rmtree(os.path.dirname(x["path"]), ignore_errors=True)
+        raise
+    return {"ids": ids}
+
+
+def _drop_upload(tok):
+    u = uploads.pop(tok, None)
+    if u:
+        shutil.rmtree(os.path.dirname(u["path"]), ignore_errors=True)
+
+
+SENDTO_KEY = os.path.join(DATA_DIR, "sendto.key")
+
+
+def send_to_phone(paths):
+    """`pythonw server.py --send-to-phone FILE...`: what Explorer's "Send to > Phone (DeskPulse)" runs.
+    Hands the files to the running DeskPulse, which sends them to the phone."""
+    files = [os.path.abspath(p) for p in paths if os.path.isfile(p)][:50]
+    msg = None
+    if not files:
+        msg = "Only files can be sent to the phone (not folders)."
+    else:
+        try:
+            with open(SENDTO_KEY, encoding="utf-8") as f:
+                key = f.read().strip()
+            req = urllib.request.Request(f"http://127.0.0.1:{int(load_config()['port'])}/api/phone",
+                                         data=json.dumps({"action": "send_paths", "paths": files, "key": key}).encode(),
+                                         headers={"Content-Type": "application/json", "X-Wallpaper": "1"})
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=20).read()
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read()).get("error")
+            except Exception:
+                msg = str(e)
+        except (OSError, ValueError):
+            msg = "DeskPulse isn't running. Start it from the Start menu, then try again."
+    if msg and os.name == "nt":
+        ctypes.WinDLL("user32").MessageBoxW(None, msg, "Send to phone", 0x40)
+    elif msg:
+        print(msg)
+
+
+def phone_send_paths(body):
+    try:
+        with open(SENDTO_KEY, encoding="utf-8") as f:
+            key = f.read().strip()
+    except OSError:
+        key = None
+    if not key or not secrets.compare_digest(str(body.get("key", "")), key):
+        raise ValueError("not allowed")
+    files = [str(p) for p in body.get("paths") or []][:50]
+    files = [p for p in files if os.path.isabs(p) and os.path.isfile(p)]
+    if not files:
+        raise ValueError("No files to send")
+    phone_link.send_files([(p, os.path.basename(p), False) for p in files])
+
+
+def phone_page_url(port, view, ident=None):
+    """The address of the Phone page (opened in the normal browser, where typing works)."""
+    url = f"http://127.0.0.1:{int(port)}/phone"
+    if view == "thread":
+        if not str(ident).isdigit():
+            raise ValueError("bad conversation id")
+        return f"{url}#t={int(ident)}"
+    if view == "note":
+        if not phone_link.notification_info(str(ident)[:300]):
+            raise ValueError("That notification is gone from your phone")
+        return f"{url}#n={urllib.parse.quote(str(ident)[:300], safe='')}"
+    if view in ("messages", "notifications", "files"):
+        return f"{url}#{view}"
+    raise ValueError("unknown page")
+
+
+def phone_page(thread=None):
+    """Everything the Phone page shows (GET /api/phone-page)."""
+    cfg = load_config()
+    out = {"enabled": bool(cfg["phone"].get("enabled")), "on": bool(phone_link and phone_link.running)}
+    if not out["enabled"] or not phone_link:
+        return out
+    out.update(phone_link.messages(thread))
+    out["transfers"] = phone_link.transfer_list()
+    snap = phone_link.snapshot()
+    dev = snap.get("device") or {}
+    out["status"] = {k: dev.get(k) for k in ("battery", "signal", "can_share", "can_ring", "connected")}
+    d = phone_link.primary()
+    with phone_link.lock:
+        notes = sorted(d.notifications.values(), key=lambda n: -n["time"]) if d else []
+        out["notifications"] = [{**{k: n[k] for k in ("id", "app", "title", "text", "time", "clearable", "actions")},
+                                 "reply": bool(n["reply"]), "icon": n["icon"] if n["icon"] in phone_link.icons else None}
+                                for n in notes]
+    out["download_dir"] = phone_link.download_dir
+    return out
+
+
+def phone_action(body, port=None):
+    """Everything the wallpaper, Settings and the Phone page can ask of the phone link (POST /api/phone)."""
     a = str(body.get("action", ""))
     did = body.get("device")
     if did is not None and not phone.DEVICE_ID_RE.match(str(did)):
         raise ValueError("bad device id")
+    nid = str(body.get("id", ""))[:300]
     if a == "enable":
         phone_enable(bool(body.get("on")))
     elif a == "hide_text":
         update_config(lambda cfg: cfg.setdefault("phone", {}).update(hide_text=bool(body.get("on"))))
+    elif a == "clipboard":
+        update_config(lambda cfg: cfg.setdefault("phone", {}).update(clipboard=bool(body.get("on"))))
+        phone_link.clipboard_on = bool(body.get("on"))
+    elif a == "open_links":
+        update_config(lambda cfg: cfg.setdefault("phone", {}).update(open_links=bool(body.get("on"))))
+    elif a == "open":
+        os.startfile(phone_page_url(port, str(body.get("view", "")), body.get("id")))
+    elif a == "downloads":
+        os.makedirs(phone_link.download_dir, exist_ok=True)
+        os.startfile(phone_link.download_dir)
+    elif a in ("open_file", "show_file"):
+        phone_open_received(body.get("id"), "open" if a == "open_file" else "show")
+        return {}
     elif a == "fix":
         phone_fix(str(body.get("kind", "")), body.get("index"))
     elif a == "unpair":
@@ -993,6 +1317,23 @@ def phone_action(body):
         phone_link.refresh()
     elif a == "add_ip":
         phone_link.call(phone_link.add_address, str(body.get("ip", ""))[:64])
+    elif a == "reply":
+        phone_link.reply(nid, str(body.get("message", "")), did)
+    elif a == "note_action":
+        phone_link.note_action(nid, str(body.get("name", ""))[:40], did)
+    elif a == "sms_open":
+        phone_link.sms_open(body.get("thread"), bool(body.get("older")), did)
+    elif a == "sms_seen":
+        phone_link.sms_seen(body.get("thread"), did)
+        return {}
+    elif a == "sms_send":
+        thread = body.get("thread")
+        phone_link.sms_send(str(body.get("message", "")), thread=None if thread is None else thread,
+                            number=None if thread is not None else str(body.get("number", ""))[:40], did=did)
+    elif a == "share_text":
+        phone_link.share_text(str(body.get("text", ""))[:20000], did)
+    elif a == "send_paths":
+        phone_send_paths(body)
     else:
         raise ValueError("unknown action")
     return {"phone": phone_state(load_config())}
@@ -1001,7 +1342,9 @@ def phone_action(body):
 def phone_settings(cfg):
     ph = cfg["phone"]
     info = phone_link.devices_info() if phone_link else {}
-    return {"enabled": bool(ph.get("enabled")), "hide_text": bool(ph.get("hide_text")), **info,
+    return {"enabled": bool(ph.get("enabled")), "hide_text": bool(ph.get("hide_text")),
+            "clipboard": bool(ph.get("clipboard", True)), "open_links": bool(ph.get("open_links", True)),
+            "download_dir": phone_link.download_dir if phone_link else None, **info,
             "network": phone_network() if ph.get("enabled") else None}
 
 
@@ -1384,6 +1727,7 @@ def self_test():
     import recurring_ical_events  # noqa: F401
     assert os.path.exists(os.path.join(WEB_DIR, "index.html")), "web/index.html missing"
     assert os.path.exists(os.path.join(WEB_DIR, "settings.html")), "web/settings.html missing"
+    assert os.path.exists(os.path.join(WEB_DIR, "phone.html")), "web/phone.html missing"
     if sys.platform == "win32":
         assert MediaManager is not None, "media controls (winrt) missing"
     # the phone link: certificates (cryptography), finding the PC on the network (zeroconf, ifaddr)
@@ -1398,6 +1742,9 @@ def self_test():
 
 
 def main():
+    if "--send-to-phone" in sys.argv:
+        send_to_phone(sys.argv[sys.argv.index("--send-to-phone") + 1:])
+        return
     if "--self-test" in sys.argv:
         try:
             sys.exit(self_test())
@@ -1431,9 +1778,15 @@ def main():
     every("updates", lambda: 12 * 3600, lambda: poll_updates(load_config()))
     every("system", lambda: 3, poll_system)
 
-    global phone_link
+    global phone_link, clipboard
+    shutil.rmtree(OUTBOX, ignore_errors=True)        # leftovers from last time
+    with open(SENDTO_KEY, "w", encoding="utf-8") as f:
+        f.write(secrets.token_hex(16))
+    clipboard = Clipboard()
     phone_link = phone.PhoneLink(DATA_DIR, _phone_secret_get, _phone_secret_set,
-                                 hostname=os.environ.get("COMPUTERNAME"), on_find_pc=ring_pc)
+                                 hostname=os.environ.get("COMPUTERNAME"), on_find_pc=ring_pc,
+                                 download_dir=downloads_folder(), on_clipboard=clipboard.put, on_shared=phone_shared)
+    phone_link.clipboard_on = bool(cfg["phone"].get("clipboard", True))
     if cfg["phone"].get("enabled"):
         threading.Thread(target=phone_link.start, daemon=True).start()
 
@@ -1647,6 +2000,8 @@ class Handler(SimpleHTTPRequestHandler):
             _wallpaper_seen.set()  # the wallpaper (or Lively's waiting page) is showing
         if self.path in ("/settings", "/settings/"):
             self.path = "/settings.html"
+        if self.path in ("/phone", "/phone/"):
+            self.path = "/phone.html"
         if self.path == "/api/settings":
             self._json(get_settings())
             return
@@ -1671,6 +2026,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "max-age=3600")
             self.end_headers()
             self.wfile.write(data)
+            return
+        if self.path.startswith("/api/phone-page"):
+            # texts, notifications and transfers for the Phone page (kept in memory only)
+            t = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("thread", [""])[0]
+            self._json(phone_page(int(t) if t.lstrip("-").isdigit() else None))
+            return
+        if self.path == "/api/phone-contacts":
+            self._json({"contacts": phone_link.contact_list() if phone_link and load_config()["phone"].get("enabled") else []})
             return
         if self.path.startswith("/api/media-art"):
             data = _art["data"]
@@ -1714,14 +2077,18 @@ class Handler(SimpleHTTPRequestHandler):
         allowed = {f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"}
         paths = ("/api/notes", "/api/gmail", "/api/calendar", "/api/countdown", "/api/settings",
                  "/api/gmail-login", "/api/gmail-logout", "/api/calendar-test", "/api/open-settings", "/api/media",
-                 "/api/phone")
+                 "/api/phone", "/api/phone-upload")
         if (not self._host_ok() or self.path not in paths or self.headers.get("X-Wallpaper") != "1"
                 or "application/json" not in (self.headers.get("Content-Type") or "")
                 or (origin and origin not in allowed)):
             self.send_error(403)
             return
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 16384)
+            # texts and file lists can be longer than settings; file uploads come in chunks of up to 4 MB
+            limit = {"/api/phone": 65536, "/api/phone-upload": 6 * 1024 * 1024}.get(self.path, 16384)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > limit:
+                raise ValueError("Request too large")
             body = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/api/settings":
                 out = {"ok": True, "settings": save_settings(body)}
@@ -1737,7 +2104,11 @@ class Handler(SimpleHTTPRequestHandler):
                 os.startfile(f"http://127.0.0.1:{self.server.server_port}/settings")
                 out = {"ok": True}
             elif self.path == "/api/phone":
-                out = {"ok": True, **phone_action(body)}
+                out = {"ok": True, **phone_action(body, self.server.server_port)}
+            elif self.path == "/api/phone-upload":
+                if not load_config()["phone"].get("enabled"):
+                    raise ValueError("The phone link is off. Turn it on in Settings.")
+                out = {"ok": True, **phone_upload(body)}
             elif self.path == "/api/media":
                 media_command(str(body.get("action", "")))
                 with lock:

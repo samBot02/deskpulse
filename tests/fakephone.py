@@ -48,10 +48,18 @@ class FakePhone:
     def identity(self):
         return {"deviceId": self.id, "deviceName": self.name, "deviceType": "phone", "protocolVersion": self.proto,
                 "incomingCapabilities": ["kdeconnect.findmyphone.request", "kdeconnect.notification.request",
+                                         "kdeconnect.notification.reply", "kdeconnect.notification.action",
                                          "kdeconnect.telephony.request_mute", "kdeconnect.connectivity_report.request",
-                                         "kdeconnect.battery"],
+                                         "kdeconnect.battery", "kdeconnect.sms.request",
+                                         "kdeconnect.sms.request_conversations", "kdeconnect.sms.request_conversation",
+                                         "kdeconnect.contacts.request_all_uids_timestamps",
+                                         "kdeconnect.contacts.request_vcards_by_uid", "kdeconnect.clipboard",
+                                         "kdeconnect.clipboard.connect", "kdeconnect.share.request"],
                 "outgoingCapabilities": ["kdeconnect.battery", "kdeconnect.notification", "kdeconnect.telephony",
-                                         "kdeconnect.connectivity_report", "kdeconnect.findmyphone.request"],
+                                         "kdeconnect.connectivity_report", "kdeconnect.findmyphone.request",
+                                         "kdeconnect.sms.messages", "kdeconnect.contacts.response_uids_timestamps",
+                                         "kdeconnect.contacts.response_vcards", "kdeconnect.clipboard",
+                                         "kdeconnect.clipboard.connect", "kdeconnect.share.request"],
                 "tcpPort": 1716}
 
     def connect(self, host, port):
@@ -104,6 +112,23 @@ class FakePhone:
         pkt = {"id": phone.now_ms(), "type": ptype, "body": body, "payloadSize": len(payload),
                "payloadTransferInfo": {"port": srv.getsockname()[1]}}
         self.s.sendall((json.dumps(pkt) + "\n").encode())
+
+    def fetch(self, pkt, host="127.0.0.1", ctx=None):
+        """Download a file the PC offered (we're the TLS client and show our certificate, like the app)."""
+        if ctx is None:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            ctx.load_cert_chain(self.cp, self.kp)
+        raw = socket.create_connection((host, pkt["payloadTransferInfo"]["port"]), 5)
+        t = ctx.wrap_socket(raw)
+        data = b""
+        while len(data) < pkt["payloadSize"]:
+            chunk = t.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        t.close()
+        return data
 
     def expect(self, ptype, timeout=5):
         end = time.time() + timeout

@@ -147,7 +147,8 @@
   <!-- phone -->
   <section id="phonesec">
     <h2><span class="ic" style="background:#3ddc84">📱</span>Phone <span class="pill" id="phpill"></span></h2>
-    <p class="desc">See your Android phone's battery, signal, notifications and calls on the wallpaper, and ring it when it's lost.
+    <p class="desc">See your Android phone's battery, notifications and calls on the wallpaper, read and send texts, reply to messages,
+      share the clipboard, send files and links both ways, and ring it when it's lost.
       It connects over your own Wi-Fi with the free <b>KDE Connect</b> app. Nothing goes through the internet, and only a phone you pair can connect.</p>
     <div id="phoff"><button id="phstart">Turn on the phone link</button></div>
     <div id="phon" class="hidden">
@@ -155,12 +156,20 @@
         <li>Install <b>KDE Connect</b> on your phone: <a href="https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp" target="_blank">Google Play</a> or <a href="https://f-droid.org/packages/org.kde.kdeconnect_tp/" target="_blank">F-Droid</a>.</li>
         <li>Connect your phone to the same Wi-Fi as this PC and open the app.</li>
         <li>Your phone shows up below: click <b>Pair</b>. Or, in the app, tap <b id="phname2">this PC</b> and tap <b>Pair</b>. Check that both screens show the same code.</li>
-        <li>In the app, open this PC and allow what you want shared (notifications need the "Notification sync" permission).</li>
+        <li>In the app, open this PC and allow what you want shared: notifications need "Notification sync", texts need "SMS" and its permissions, names need "Contacts".</li>
       </ol>
+      <div id="phopen" class="hidden" style="margin:6px 0 4px"><a href="/phone" target="_blank"><button class="small">Open the Phone page</button></a>
+        <span style="font-size:13px;margin-left:8px;color:var(--muted)">Texts, replies, and sending files</span></div>
       <div class="msg bad" id="pherr"></div>
       <div id="phwarn"></div>
       <div class="list" id="phlist"></div>
       <div class="msg" id="phmsg"></div>
+      <label>Sharing</label>
+      <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
+        <div class="tile" id="phclip" title="Copy on one, paste on the other. Passwords copied from password managers are never sent.">📋 Share the clipboard with the phone<span class="sw"></span></div>
+        <div class="tile" id="phlinks" title="When you share a link from the phone to this PC, open it in your browser straight away">🔗 Open links from the phone right away<span class="sw"></span></div>
+      </div>
+      <p class="note" id="phdl"></p>
       <label>Privacy</label>
       <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))"><div class="tile" id="phhide">🙈 Hide message text on the wallpaper<span class="sw"></span></div></div>
       <details>
@@ -543,6 +552,10 @@
     }).join("") || (P.error ? "" : `<div class="item"><div class="grow"><div class="t">Looking for your phone…</div>
       <div class="s">Open KDE Connect on your phone. It should appear here within a few seconds.</div></div></div>`);
     $("phhide").classList.toggle("on", !!P.hide_text);
+    $("phclip").classList.toggle("on", !!P.clipboard);
+    $("phlinks").classList.toggle("on", !!P.open_links);
+    $("phopen").classList.toggle("hidden", !paired.length);
+    $("phdl").innerHTML = `Files from your phone are saved in <b>${esc(P.download_dir || "Downloads")}</b>. On Android 10 and later, to send the phone's clipboard to this PC, use "Send clipboard" in KDE Connect's notification.`;
     $("phlog").textContent = (P.log || []).join("\n") || "No activity yet.";
   }
   async function phoneAct(body, okText) {
@@ -560,6 +573,8 @@
   $("phipbtn").addEventListener("click", () => phoneAct({ action: "add_ip", ip: $("phip").value }, "Sent. If the phone has KDE Connect open, it appears above in a few seconds."));
   $("phip").addEventListener("keydown", e => { if (e.key === "Enter") $("phipbtn").click(); });
   $("phhide").addEventListener("click", () => phoneAct({ action: "hide_text", on: !$("phhide").classList.contains("on") }));
+  $("phclip").addEventListener("click", () => phoneAct({ action: "clipboard", on: !$("phclip").classList.contains("on") }));
+  $("phlinks").addEventListener("click", () => phoneAct({ action: "open_links", on: !$("phlinks").classList.contains("on") }));
   $("phlist").addEventListener("click", e => {
     const b = e.target.closest("[data-ph]"); if (!b) return;
     const a = b.dataset.ph, device = b.dataset.dev;

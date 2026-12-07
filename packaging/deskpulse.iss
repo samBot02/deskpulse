@@ -66,6 +66,8 @@ Type: files; Name: "{userstartup}\DeskPulse.lnk"
 
 [Icons]
 Name: "{userprograms}\DeskPulse"; Filename: "{app}\DeskPulse.exe"; Parameters: "--open-settings"; Comment: "DeskPulse settings"
+; File Explorer > right-click > Send to: sends the chosen files to your paired phone
+Name: "{usersendto}\Phone (DeskPulse)"; Filename: "{app}\DeskPulse.exe"; Parameters: "--send-to-phone"; Comment: "Send to your phone with DeskPulse"
 
 [Run]
 ; start at sign-in: a Task Scheduler task, which starts right away (the Startup folder waits a while)

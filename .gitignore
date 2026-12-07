@@ -10,6 +10,7 @@ __pycache__/
 *.pyc
 .vscode/
 .idea/
+sendto.key
 
 # build output
 build/

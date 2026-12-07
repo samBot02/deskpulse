@@ -101,6 +101,8 @@ $startup = [Environment]::GetFolderPath('Startup')
 $programs = [Environment]::GetFolderPath('Programs')
 Remove-Item (Join-Path $startup 'Unread Wallpaper.lnk') -ErrorAction SilentlyContinue   # older version
 New-Shortcut (Join-Path $programs "$AppName.lnk") "`"$Dest\server.py`" --open-settings" 'DeskPulse settings'
+# Explorer's right-click "Send to" menu: sends the chosen files to your paired phone
+New-Shortcut (Join-Path ([Environment]::GetFolderPath('SendTo')) "Phone ($AppName).lnk") "`"$Dest\server.py`" --send-to-phone" 'Send to your phone with DeskPulse'
 # a sign-in task starts right away (the Startup folder waits a while); it falls back to a Startup shortcut itself
 $auto = Start-Process $PythonW -ArgumentList "`"$Dest\server.py`" --autostart on" -WorkingDirectory $Dest -Wait -PassThru
 if ($auto.ExitCode -eq 0) {

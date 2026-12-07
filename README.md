@@ -1,6 +1,8 @@
-# DeskPulse ✦
+# DeskPulse ✦ phone edition
 
 **A live wallpaper for Windows that shows what matters at a glance:** unread Gmail, your next Google Calendar events, weather, what's playing, your to-do list, countdowns and battery, all on an animated background that shifts colour through the day.
+
+This edition also brings your **Android phone** onto the desktop: its battery, signal, notifications and calls, and a button to ring it when it's lost. It works over your own Wi-Fi with the free [KDE Connect](https://kdeconnect.kde.org) app.
 
 It's interactive, too. From the desktop you can:
 
@@ -8,6 +10,7 @@ It's interactive, too. From the desktop you can:
 - ⏳ turn any calendar event into a countdown with one click, or ↗ open it in Google Calendar
 - tick off, add and remove to-dos
 - ⏮ ⏯ ⏭ control your music or video, with album art
+- 📱 see your phone's notifications and dismiss them, see who's calling and silence the ringer, and 🔔 ring your phone
 
 **Make it yours:** drag the cards into any arrangement (✥ button, bottom right), choose which cards show, a fixed colour or colours that change through the day, a 12- or 24-hour clock, card size, and whether the background moves.
 
@@ -29,6 +32,7 @@ The installer handles the rest:
 - installs the few Python packages DeskPulse needs
 - copies DeskPulse to `%LOCALAPPDATA%\Programs\DeskPulse`
 - adds **DeskPulse** to the Start menu and to Windows startup
+- lets your phone reach DeskPulse through Windows Firewall, on home (private) networks only. Windows asks for permission once.
 - installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
 
 You can delete the unzipped folder afterwards.
@@ -43,8 +47,26 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 | **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
 | **Weather** | Type your town and pick it from the list. °C or °F. |
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
+| **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. See [Your phone](#your-phone). |
 | **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
 | **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. |
+
+## Your phone
+
+DeskPulse talks to the **KDE Connect** app on your phone using KDE Connect's open protocol, so there's no extra DeskPulse app to install.
+
+**What works now**
+
+- 🔋 battery and charging, 📶 mobile signal and network type (5G, LTE…)
+- 🔔 your phone's notifications, with app icons. Click × to dismiss one on the phone too. Settings can hide the message text if people can see your screen.
+- 📞 an incoming call banner with the caller's name and photo, and a **Silence** button that stops the ringing
+- **Ring** your phone at full volume, even when it's on silent
+- **Ring this PC** from the KDE Connect app to find your laptop. DeskPulse plays an alarm and shows a **Stop** button.
+- on a laptop, the PC's battery shows in the KDE Connect app
+
+**Coming next:** reading and replying to texts, quick replies to chat notifications, a shared clipboard, sending files and links both ways, your phone's music on the Now playing card, using the phone as a trackpad and remote, phone screen mirroring and apps in their own windows, recent photos, and Do Not Disturb.
+
+**After pairing,** open this PC in the KDE Connect app and allow what you want to share. Notifications need the *Notification sync* permission; calls need the *Telephony integration* permissions.
 
 ## Privacy and security
 
@@ -52,6 +74,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 - **Your settings and to-do list** are kept in `%APPDATA%\DeskPulse`, never in the app folder.
 - **Only your own PC can use the app:** it listens on `127.0.0.1` only, refuses requests from other websites, and checks the `Host` header so a malicious site can't use DNS tricks to read your data.
 - **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed) and [Open-Meteo](https://open-meteo.com) for the weather in your chosen city.
+- **Your phone** connects straight to your PC over your own network, never through the internet. The connection is encrypted (TLS), and each side remembers the other's certificate when you pair, so nothing else can pretend to be your phone. A device you haven't paired can only ask to pair, and you have to accept it in Settings. The phone link is off until you turn it on, and then it listens on ports 1714-1764 of your local network (the KDE Connect ports). The installer opens those only for home and work (private) networks. Notifications are kept in memory and never written to disk. The link's private key is stored encrypted in `%APPDATA%\DeskPulse`, and its password is in Windows Credential Manager.
 - An app password can be revoked any time at <https://myaccount.google.com/apppasswords>. A calendar's secret address can be reset in Google Calendar.
 
 ## Uninstall
@@ -63,18 +86,24 @@ Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks
 - **The wallpaper says "Waiting for DeskPulse to start…"**: open **DeskPulse** from the Start menu.
 - **Gmail says the login was refused:** make sure you used an *app password*, not your normal password, and that IMAP is on.
 - **The calendar shows nothing:** check you copied the *secret* address (it contains `private-`), not the public one. Also try a longer "Look ahead" in settings.
+- **My phone doesn't show up in Settings:** both need to be on the same Wi-Fi (guest networks usually keep devices apart), with KDE Connect open on the phone. If Settings says Windows treats your network as **Public**, click **Make it Private** (only for your home Wi-Fi). If it says the firewall isn't letting your phone in, click **Allow it**. You can also tap ⋮ → **Add devices by IP** in the app and type the PC's address that Settings shows.
+- **Settings says port 1716 is in use:** another KDE Connect program (like KDE Connect for Windows) is running. Close it, then turn the phone link off and on.
+- **No notifications from the phone:** in the KDE Connect app, open this PC, tap **Notification sync** and give it permission.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
 
 ## For developers
 
 ```
 server.py        local backend (standard library + icalendar, recurring-ical-events, winrt) on 127.0.0.1:8765
+phone.py         the phone link: KDE Connect protocol over your Wi-Fi (standard library + cryptography, zeroconf)
 credstore.py     Windows Credential Manager wrapper (ctypes)
 web/index.html   the wallpaper
 web/settings.html the settings page
 lively/          tiny Lively Wallpaper project that loads the wallpaper from the backend
 install.ps1      installer, uninstall.ps1 uninstaller
 ```
+
+`python -m unittest discover -s tests -t .` tests the phone link against a pretend phone (works on any OS).
 
 Run from source with `start.bat` (or `pythonw server.py --open-settings`) after `pip install -r requirements.txt`. The wallpaper page reloads itself when `web/index.html` changes.
 

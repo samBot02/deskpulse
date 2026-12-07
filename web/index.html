@@ -1079,7 +1079,9 @@
 
   function applyLook() {
     const W = S.widgets || {}, L = { ...LOOK, ...(S.look || {}) };
-    for (const [k, id] of Object.entries(WIDGET_EL)) $(id).classList.toggle("off", W[k] === false);
+    // the phone card only shows once the phone link is on, so people without a phone see no change
+    const phoneOff = !(S.phone && S.phone.on);
+    for (const [k, id] of Object.entries(WIDGET_EL)) $(id).classList.toggle("off", W[k] === false || (k === "phone" && phoneOff));
     // drop empty columns and let the rest share the width
     let cols = 0;
     document.querySelectorAll(".grid > .col").forEach(col => {

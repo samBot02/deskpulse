@@ -508,10 +508,8 @@ def poll_gmail(cfg):
 
 
 # ---------------------------------------------------------------------- updates
-# The phone edition watches its own releases: offering plain DeskPulse here would remove the
-# phone features. While the phone repo is private GitHub answers 404, so nothing is shown.
-RELEASES_API = "https://api.github.com/repos/samBot02/deskpulse-phone/releases/latest"
-RELEASES_PAGE = "https://github.com/samBot02/deskpulse-phone/releases/"
+RELEASES_API = "https://api.github.com/repos/samBot02/deskpulse/releases/latest"
+RELEASES_PAGE = "https://github.com/samBot02/deskpulse/releases/"
 
 
 def _version_tuple(v):

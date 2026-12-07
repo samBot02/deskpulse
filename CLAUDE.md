@@ -1,8 +1,8 @@
 # DeskPulse
 
-A live, interactive Windows wallpaper. A small local Python server provides the data and pages, and [Lively Wallpaper](https://github.com/rocksdanister/lively) shows the page as the desktop background.
+A live, interactive Windows wallpaper. A small local Python server provides the data and pages, and [Lively Wallpaper](https://github.com/rocksdanister/lively) shows the page as the desktop background. Public repo: https://github.com/samBot02/deskpulse
 
-This repo is the **phone edition** (https://github.com/samBot02/deskpulse-phone): a copy of https://github.com/samBot02/deskpulse with Android phone integration added. The phone side is the stock KDE Connect app; DeskPulse speaks its open protocol. Plan, in stages: 1 pairing, battery, signal, notifications, calls, ring (done); 2 SMS, notification replies, clipboard, files/links (done); 3 phone media, phone as trackpad/remote; 4 screen mirroring and app windows (scrcpy over wireless ADB), photos, files; 5 Do Not Disturb, hotspot join.
+It can also link an Android phone (off until the user turns it on). The phone side is the stock KDE Connect app; DeskPulse speaks its open protocol. Plan, in stages: 1 pairing, battery, signal, notifications, calls, ring (done); 2 SMS, notification replies, clipboard, files/links (done); 3 phone media, phone as trackpad/remote; 4 screen mirroring and app windows (scrcpy over wireless ADB), photos, files; 5 Do Not Disturb, hotspot join.
 
 ## Layout
 - `server.py`: the whole backend. It's an HTTP server on `127.0.0.1:8765` with background pollers for Gmail (IMAP), weather (Open-Meteo), calendar (iCal), system stats (ctypes) and media (winrt). It serves `web/`, `/settings`, `/api/state` and the POST `/api/*` actions.
@@ -41,7 +41,7 @@ This repo is the **phone edition** (https://github.com/samBot02/deskpulse-phone)
 - Never write the app password to a file. Never commit `config.json`, `notes.txt`, emails, calendar URLs (`private-…`) or other personal data. Scan before pushing.
 
 ## Config keys (`config.json`)
-`name`, `gmail{address,query,previews}`, `weather{city,place,latitude,longitude,units}`, `calendar{ical_urls,days_ahead}`, `countdowns[{label,date,time?}]`, `phone{enabled,hide_text,clipboard,open_links}`, `widgets{clock,quote,weather,countdown,gmail,calendar,media,todo,system,phone}`, `look{theme,clock,seconds,aurora,particles,size}`, `layout` (3 column lists of card keys), `port`, `poll_seconds`. Defaults live in `DEFAULT_CONFIG`; `load_config()` merges dicts one level deep.
+`name`, `gmail{address,query,previews}`, `weather{city,place,latitude,longitude,units}`, `calendar{ical_urls,days_ahead}`, `countdowns[{label,date,time?}]`, `phone{enabled,hide_text,clipboard,open_links}`, `widgets{clock,quote,weather,countdown,gmail,calendar,media,todo,system,phone}`, `look{theme,clock,seconds,aurora,particles,size,forecast}`, `layout` (3 column lists of card keys), `port`, `poll_seconds`, `check_updates` (GitHub releases check every 12 h; result in `state["update"]`). Defaults live in `DEFAULT_CONFIG`; `load_config()` merges dicts one level deep.
 
 ## Commits
 Make small, descriptive commits and push to `origin`. Phone features go in stages, each on a branch with a pull request into `main`. Update `README.md` when a feature changes something users see.

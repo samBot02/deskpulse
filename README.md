@@ -1,8 +1,8 @@
-# DeskPulse ✦ phone edition
+# DeskPulse ✦
 
 **A live wallpaper for Windows that shows what matters at a glance:** unread Gmail, your next Google Calendar events, weather, what's playing, your to-do list, countdowns and battery, all on an animated background that shifts colour through the day.
 
-This edition also brings your **Android phone** onto the desktop: its battery, signal, notifications and calls, and a button to ring it when it's lost. It works over your own Wi-Fi with the free [KDE Connect](https://kdeconnect.kde.org) app.
+It can also bring your **Android phone** onto the desktop: its battery, signal, notifications and calls, and a button to ring it when it's lost. It works over your own Wi-Fi with the free [KDE Connect](https://kdeconnect.kde.org) app.
 
 It's interactive, too. From the desktop you can:
 
@@ -22,7 +22,7 @@ Everything runs on your own PC. No accounts, no cloud, no tracking.
 
 **Needs:** Windows 10 or 11 (64-bit). Nothing else: Python and everything DeskPulse needs are built in.
 
-1. Download **`DeskPulse-Setup.exe`** for the phone edition. Until this edition has its own releases, it's attached to each pull request's **build installer** run: open the pull request, click **Checks** › **build installer**, and download it under **Artifacts**. (The plain DeskPulse without phone features is in the [DeskPulse releases](https://github.com/samBot02/deskpulse/releases/latest).)
+1. Download **`DeskPulse-Setup.exe`** from the [latest release](https://github.com/samBot02/deskpulse/releases/latest).
 2. Double-click it and click **Install**. No admin rights are needed.
 3. The settings page opens in your browser. Connect Gmail and Google Calendar and pick your city.
 
@@ -35,8 +35,6 @@ The installer:
 - installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) if needed (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
 
 To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too.
-
-The phone edition's update check looks for releases of the phone edition only, never plain DeskPulse: installing plain DeskPulse over it removes the phone features. While this repository is private, GitHub doesn't show its releases to the app, so no update notice appears.
 
 <details>
 <summary>Install from the source code instead</summary>
@@ -54,7 +52,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 | **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
 | **Weather** | Type your town and pick it from the list. °C or °F. Show the next hours, the next 5 days, or both. |
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
-| **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. See [Your phone](#your-phone). |
+| **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. The Phone card shows on the wallpaper once the link is on. See [Your phone](#your-phone). |
 | **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
 | **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. |
 

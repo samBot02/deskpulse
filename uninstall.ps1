@@ -12,10 +12,11 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" 
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Write-Host "  Stopped DeskPulse"
 
-# shortcuts
+# start at sign-in, and shortcuts
+schtasks.exe /Delete /TN $AppName /F 2>$null | Out-Null
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) "$AppName.lnk") -ErrorAction SilentlyContinue
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) "$AppName.lnk") -ErrorAction SilentlyContinue
-Write-Host "  Removed Start menu and startup shortcuts"
+Write-Host "  Removed the sign-in task and the Start menu shortcut"
 
 # firewall rules for the phone link (removing them needs admin rights, so Windows asks)
 if (Get-NetFirewallRule -DisplayName 'DeskPulse phone link*' -ErrorAction SilentlyContinue) {

@@ -115,6 +115,12 @@
   .hour { text-align: center; font-size: clamp(10px, .72vw, 12px); color: var(--muted); }
   .hour b { display: block; margin: 3px 0; font-size: 15px; font-weight: 400; }
   .hour i { font-style: normal; color: var(--text); }
+  .days { display: flex; justify-content: space-between; margin-top: 1.1vh; padding-top: 1.1vh; border-top: 1px solid rgba(255,255,255,.08); }
+  .wnow + .days { margin-top: 1.4vh; }
+  .day { text-align: center; font-size: clamp(10px, .72vw, 12px); color: var(--muted); }
+  .day b { display: block; margin: 3px 0; font-size: 15px; font-weight: 400; }
+  .day i { font-style: normal; color: var(--text); }
+  .day small { font-size: inherit; color: var(--faint); }
 
   /* calendar */
   .cal { --c: #4c8dff; }
@@ -476,7 +482,7 @@
 
   // ---------- clock + theme ----------
   function theme(h) { return h >= 5 && h < 8 ? "dawn" : h >= 8 && h < 17 ? "day" : h >= 17 && h < 20 ? "dusk" : "night"; }
-  const LOOK = { theme: "auto", clock: "auto", seconds: false, aurora: true, particles: true, size: "normal" };
+  const LOOK = { theme: "auto", clock: "auto", seconds: false, aurora: true, particles: true, size: "normal", forecast: "both" };
   function tick() {
     const d = new Date(), h = d.getHours();
     const L = { ...LOOK, ...(S.look || {}) };
@@ -492,7 +498,9 @@
       document.body.classList.remove("dawn", "day", "dusk", "night");
       document.body.classList.add(t);
     }
-    if (d.getSeconds() === 0) { setQuote(); renderEvents(); renderCountdowns(); }
+    // once a minute (checked by minute, so a late timer tick can't skip it)
+    const minute = Math.floor(d / 6e4);
+    if (minute !== tick.minute) { tick.minute = minute; setQuote(); renderEvents(); renderCountdowns(); }
     renderMediaTime();
   }
 
@@ -588,9 +596,12 @@
   function renderWeather() {
     const w = S.weather;
     if (!w) return;
-    const wk = JSON.stringify(w) + new Date().getHours();
+    const fc = (S.look || {}).forecast || LOOK.forecast;  // "hours", "days" or "both"
+    const wk = JSON.stringify(w) + new Date().getHours() + fc;
     if (wk === weatherKey) return;
     weatherKey = wk;
+    const hours = fc === "days" ? [] : (w.hours || []).slice(0, 5);
+    const days = fc === "hours" ? [] : (w.days || []).slice(0, 5);
     $("weather").querySelector(".icon").textContent = wEmoji(w.code, w.is_day);
     $("wplace").textContent = w.place;
     $("wbody").innerHTML = `
@@ -599,9 +610,13 @@
         <div><div class="wtemp">${w.temp}°</div></div>
         <div class="wtxt">${esc(w.text)}<br>H ${w.high}° · L ${w.low}°<br>Feels ${w.feels}° · ☔ ${w.rain ?? 0}%</div>
       </div>
-      <div class="hours">${(w.hours || []).slice(0, 5).map(h => {
+      ${hours.length ? `<div class="hours">${hours.map(h => {
         const hr = parseInt(h.time), day = hr >= parseInt(w.sunrise) && hr < parseInt(w.sunset);
-        return `<div class="hour">${h.time}<b>${wEmoji(h.code, day)}</b><i>${h.temp}°</i></div>`; }).join("")}</div>`;
+        return `<div class="hour">${h.time}<b>${wEmoji(h.code, day)}</b><i>${h.temp}°</i></div>`; }).join("")}</div>` : ""}
+      ${days.length ? `<div class="days">${days.map(d => {
+        const name = new Date(d.date + "T12:00:00").toLocaleDateString([], { weekday: "short" });
+        const tip = [d.text, d.rain != null ? `☔ ${d.rain}%` : ""].filter(Boolean).join(" · ");
+        return `<div class="day" title="${esc(tip)}">${esc(name)}<b>${wEmoji(d.code, true)}</b><i>${esc(d.high)}°</i> <small>${esc(d.low)}°</small></div>`; }).join("")}</div>` : ""}`;
   }
 
   // ---------- calendar ----------
@@ -612,7 +627,12 @@
     const ek = JSON.stringify(ev) + Math.floor(Date.now() / 60000);
     if (ek === eventsKey) return;
     eventsKey = ek;
-    if (!ev.length) { $("events").innerHTML = `<div class="hint">Nothing on your calendar in the next month 🎉</div>`; return; }
+    if (!ev.length) {
+      const d = S.calendar_days || 30;
+      const span = d === 1 ? "today" : d === 7 ? "the next week" : d === 30 ? "the next month" : `the next ${d} days`;
+      $("events").innerHTML = `<div class="hint">Nothing on your calendar in ${esc(span)} 🎉</div>`;
+      return;
+    }
     const counted = new Set((S.countdowns || []).map(c => c.label + "|" + c.date));
     const now = Date.now();
     $("events").innerHTML = ev.slice(0, 3).map((e, i) => {
@@ -1019,7 +1039,8 @@
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem(); renderPhone();
       applyLayout(S.layout);
       applyLook();
-      $("status").textContent = S.updated ? "updated " + S.updated.slice(11, 16) : "";
+      $("status").textContent = (S.updated ? "updated " + S.updated.slice(11, 16) : "") +
+        (S.update ? `${S.updated ? " · " : ""}DeskPulse ${S.update.version} is available (see Settings)` : "");
       $("status").classList.remove("off");
     } catch (e) {
       $("status").textContent = "DeskPulse isn't running – start it from the Start menu";

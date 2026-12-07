@@ -10,3 +10,8 @@ __pycache__/
 *.pyc
 .vscode/
 .idea/
+
+# build output
+build/
+dist/
+*.spec

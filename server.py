@@ -28,7 +28,9 @@ import logging.handlers
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -38,6 +40,7 @@ from datetime import date, datetime, timedelta
 from email.header import decode_header, make_header
 from email.utils import parseaddr
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape as xml_escape
 
 import credstore
 
@@ -941,6 +944,266 @@ def poke(*names):
             wake[n].set()
 
 
+# ------------------------------------------------------------ start at sign-in
+# DeskPulse starts from a Task Scheduler task that runs the moment you sign in. Windows holds
+# back apps in the Startup folder (and the Run key) for a while after sign-in, so the wallpaper
+# used to sit on "Waiting for DeskPulse to start..." for half a minute or more.
+# A normal (non-admin) user may create such a task, as long as it runs as them and only for
+# their own sign-in. If Windows refuses anyway, a Startup-folder shortcut is used instead.
+AUTOSTART_TASK = "DeskPulse"
+AUTOSTART_ARG = "--at-sign-in"  # tells the log that the sign-in task started it
+CREATE_NO_WINDOW = 0x08000000
+
+
+def startup_folder():
+    return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+
+
+def startup_shortcut():
+    return os.path.join(startup_folder(), f"{APP_NAME}.lnk")
+
+
+def run_hidden(args, timeout=30, env=None):
+    """Run a Windows command without flashing a console window. Returns (exit code, output)."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout, env=env,
+                           creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    except (OSError, subprocess.SubprocessError) as e:
+        return -1, str(e)
+    return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+
+def autostart_command():
+    """(program, arguments, working folder) that starts this copy of DeskPulse."""
+    if FROZEN:
+        exe = os.path.abspath(sys.executable)
+        return exe, AUTOSTART_ARG, os.path.dirname(exe)
+    pyw = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "pythonw.exe")
+    if not os.path.exists(pyw):
+        pyw = sys.executable
+    script = os.path.abspath(__file__)
+    return pyw, f'"{script}" {AUTOSTART_ARG}', os.path.dirname(script)
+
+
+def current_user_id():
+    """The signed-in user's SID (falls back to DOMAIN\\name)."""
+    code, out = run_hidden(["whoami", "/user", "/fo", "csv", "/nh"])
+    m = re.search(r'"(S-1-[0-9-]+)"', out) if code == 0 else None
+    if m:
+        return m.group(1)
+    return f'{os.environ.get("USERDOMAIN", "")}\\{os.environ.get("USERNAME", "")}'.lstrip("\\")
+
+
+def autostart_task_xml(user, command, arguments, workdir):
+    """Task Scheduler definition: start DeskPulse when `user` signs in, as that user, with no delay.
+    Unlike the defaults, it also runs on battery, never times out and runs at normal priority."""
+    e = xml_escape
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>{APP_NAME}</Author>
+    <Description>Starts {APP_NAME} (the live wallpaper) as soon as you sign in.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{e(user)}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{e(user)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>"{e(command)}"</Command>
+      <Arguments>{e(arguments)}</Arguments>
+      <WorkingDirectory>{e(workdir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def autostart_task_on():
+    """True if the sign-in task exists and is enabled (the user can switch it off in Task Scheduler)."""
+    code, out = run_hidden(["schtasks", "/Query", "/TN", AUTOSTART_TASK, "/XML"])
+    if code != 0:
+        return False
+    settings = re.search(r"<Settings>(.*?)</Settings>", out, re.S)
+    return not (settings and re.search(r"<Enabled>\s*false\s*</Enabled>", settings.group(1), re.I))
+
+
+_autostart_cache = {"at": None, "on": None}
+
+
+def autostart_state():
+    """None where it doesn't apply (not Windows), else whether DeskPulse starts at sign-in.
+    Cached for a minute: the settings page asks every few seconds."""
+    if not IS_WINDOWS:
+        return None
+    now = time.monotonic()
+    if _autostart_cache["at"] is None or now - _autostart_cache["at"] > 60:
+        _autostart_cache.update(at=now, on=autostart_task_on() or os.path.exists(startup_shortcut()))
+    return _autostart_cache["on"]
+
+
+def _make_startup_shortcut(command, arguments, workdir):
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DP_LNK); "
+          "$s.TargetPath = $env:DP_EXE; $s.Arguments = $env:DP_ARGS; $s.WorkingDirectory = $env:DP_DIR; "
+          "$s.Description = 'Starts DeskPulse when you sign in'; $s.Save()")
+    env = dict(os.environ, DP_LNK=startup_shortcut(), DP_EXE=command, DP_ARGS=arguments, DP_DIR=workdir)
+    os.makedirs(startup_folder(), exist_ok=True)
+    code, out = run_hidden(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-Command", ps], env=env)
+    if code != 0 or not os.path.exists(startup_shortcut()):
+        log.warning("couldn't add the Startup shortcut either: %s", out[:300])
+        return False
+    return True
+
+
+def set_autostart(on):
+    """Start DeskPulse at sign-in (on=True) or not. Returns True if that's now the case."""
+    if not IS_WINDOWS:
+        return False
+    _autostart_cache["at"] = None
+    if not on:
+        code, out = run_hidden(["schtasks", "/Delete", "/TN", AUTOSTART_TASK, "/F"])
+        try:
+            os.remove(startup_shortcut())
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log.warning("couldn't remove the Startup shortcut: %s", e)
+        gone = not autostart_task_on() and not os.path.exists(startup_shortcut())
+        if gone:
+            log.info("start at sign-in: off")
+        else:
+            log.warning("start at sign-in: couldn't switch it off (%s)", out[:300])
+        return gone
+    command, arguments, workdir = autostart_command()
+    fd, path = tempfile.mkstemp(suffix=".xml", prefix="deskpulse-task-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-16") as f:  # schtasks wants UTF-16
+            f.write(autostart_task_xml(current_user_id(), command, arguments, workdir))
+        code, out = run_hidden(["schtasks", "/Create", "/TN", AUTOSTART_TASK, "/XML", path, "/F"])
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if code == 0:
+        try:  # the task replaces the slower shortcut (an old one would just start a second copy that quits)
+            os.remove(startup_shortcut())
+        except OSError:
+            pass
+        log.info("start at sign-in: on (Task Scheduler task)")
+        return True
+    log.warning("Windows didn't allow the sign-in task (%s); using a Startup shortcut instead", out[:300])
+    ok = _make_startup_shortcut(command, arguments, workdir)
+    if ok:
+        log.info("start at sign-in: on (Startup shortcut)")
+    return ok
+
+
+# ----------------------------------------------------------- wallpaper check
+# Lively sometimes skips the wallpaper when it starts before the screen is ready (its log says
+# "Screen missing"), e.g. when Windows restarts itself for an update. The desktop then stays
+# plain although DeskPulse is running. So if the wallpaper page hasn't been in touch a while
+# after start-up, and Lively still has DeskPulse as the wallpaper of the main screen, DeskPulse
+# asks Lively to show it again. A few tries at most; it stops once the page is in touch.
+WALLPAPER_TRIES = (60, 180, 600)  # seconds after start-up
+_wallpaper_seen = threading.Event()  # set when the wallpaper page (or Lively's waiting page) asks for data
+LIVELY_TITLES = ("DeskPulse", "Unread Wallpaper")  # the wallpaper's name in Lively, now and before the rename
+
+
+def lively_data_dir():
+    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lively Wallpaper")
+
+
+def find_lively():
+    for base in (os.environ.get("ProgramFiles"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+        if base:
+            exe = os.path.join(base, "Lively Wallpaper", "Lively.exe")
+            if os.path.isfile(exe):
+                return exe
+    return None
+
+
+def lively_running():
+    code, out = run_hidden(["tasklist", "/FI", "IMAGENAME eq Lively.exe", "/FO", "CSV", "/NH"])
+    return code == 0 and '"lively.exe"' in out.lower()
+
+
+def lively_deskpulse_folder(data_dir=None):
+    """The DeskPulse wallpaper's folder if Lively has it as the wallpaper of the main screen, else None."""
+    data_dir = data_dir or lively_data_dir()
+    try:
+        with open(os.path.join(data_dir, "WallpaperLayout.json"), encoding="utf-8-sig") as f:
+            layout = json.load(f)
+    except (OSError, ValueError):
+        return None
+    for item in layout if isinstance(layout, list) else []:
+        if not isinstance(item, dict):
+            continue
+        folder, screen = item.get("LivelyInfoPath"), item.get("LivelyScreen")
+        if not isinstance(folder, str) or not isinstance(screen, dict) or screen.get("IsPrimary") is not True:
+            continue
+        try:
+            with open(os.path.join(folder, "LivelyInfo.json"), encoding="utf-8-sig") as f:
+                title = json.load(f).get("Title")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if title in LIVELY_TITLES:
+            return folder
+    return None
+
+
+def reshow_wallpaper():
+    """Ask Lively to show the DeskPulse wallpaper again. Returns True if it was asked."""
+    exe, folder = find_lively(), lively_deskpulse_folder()
+    if not exe or not folder or not lively_running():
+        return False  # no Lively, another wallpaper chosen, or Lively closed (then it's not ours to start)
+    log.info("the wallpaper hasn't loaded since start-up; asking Lively to show it again")
+    # Lively.exe hands the command to the running Lively and exits; don't wait for it
+    subprocess.Popen([exe, "setwp", "--file", folder], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    return True
+
+
+def watch_wallpaper(tries=WALLPAPER_TRIES, seen=_wallpaper_seen):
+    start = time.monotonic()
+    for at in tries:
+        if seen.wait(max(0, start + at - time.monotonic())):
+            return  # the wallpaper is showing
+        try:
+            reshow_wallpaper()
+        except Exception:
+            log.exception("wallpaper check failed")
+
+
 def self_test():
     """DeskPulse.exe --self-test: exit 0 if the bundled pieces load (used by the release build)."""
     import icalendar  # noqa: F401
@@ -957,11 +1220,16 @@ def main():
         try:
             sys.exit(self_test())
         except Exception:  # no console in the exe: leave the reason in a file for the build to show
-            import tempfile
             import traceback
             with open(os.path.join(tempfile.gettempdir(), "deskpulse-selftest.txt"), "w", encoding="utf-8") as f:
                 traceback.print_exc(file=f)
             sys.exit(1)
+    if "--autostart" in sys.argv:  # the installers: DeskPulse.exe --autostart on|off
+        os.makedirs(DATA_DIR, exist_ok=True)
+        setup_logging()
+        i = sys.argv.index("--autostart")
+        on = (sys.argv[i + 1:] or ["on"])[0] != "off"
+        sys.exit(0 if set_autostart(on) else 1)
     first_run = init_data()
     cfg = load_config()
     port = int(cfg["port"])
@@ -969,8 +1237,9 @@ def main():
     open_settings = "--open-settings" in sys.argv or first_run
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    except OSError:
-        # already running (e.g. started at login): just open the settings page if asked
+    except OSError as e:
+        # already running (e.g. started at sign-in): just open the settings page if asked
+        log.info("not starting a second copy: port %s is in use (%s)", port, e)
         if "--open-settings" in sys.argv:
             os.startfile(settings_url)
         return
@@ -987,7 +1256,9 @@ def main():
             time.sleep(2)
     threading.Thread(target=media_thread, daemon=True).start()
 
-    log.info("%s %s started on port %s", APP_NAME, VERSION, port)
+    log.info("%s %s started on port %s%s", APP_NAME, VERSION, port, " at sign-in" if AUTOSTART_ARG in sys.argv else "")
+    if IS_WINDOWS:
+        threading.Thread(target=watch_wallpaper, daemon=True).start()
     print(f"{APP_NAME} running at http://127.0.0.1:{port}  (settings: /settings)")
     if open_settings:  # brand-new install, or launched from the Start menu
         threading.Timer(1.0, lambda: os.startfile(settings_url)).start()
@@ -1012,6 +1283,7 @@ def get_settings():
         "app": APP_NAME, "version": VERSION, "data_dir": DATA_DIR, "log_path": LOG_PATH,
         "name": cfg.get("name", ""),
         "check_updates": bool(cfg.get("check_updates", True)),
+        "autostart": autostart_state(),
         "update": state.get("update"),
         "weather": {k: cfg["weather"].get(k) for k in ("city", "place", "units", "latitude", "longitude")},
         "gmail": {"address": cfg["gmail"].get("address") or user or "", "connected": bool(pw),
@@ -1031,6 +1303,10 @@ def save_settings(body):
         return " ".join(str(v or "").split())[:n]
 
     changed = set()
+    if "autostart" in body and IS_WINDOWS:  # a Windows setting, not part of config.json
+        on = bool(body["autostart"])
+        if on != autostart_state() and not set_autostart(on):
+            raise ValueError("Windows didn't allow that change. The log has the details.")
 
     def apply(cfg):
         if "check_updates" in body:
@@ -1178,6 +1454,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._host_ok():
             self.send_error(403)
             return
+        if self.path in ("/", "/index.html", "/api/state"):
+            _wallpaper_seen.set()  # the wallpaper (or Lively's waiting page) is showing
         if self.path in ("/settings", "/settings/"):
             self.path = "/settings.html"
         if self.path == "/api/settings":

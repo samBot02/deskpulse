@@ -227,6 +227,7 @@
     <span id="ver"></span> · <a href="/" target="_blank">Preview the wallpaper</a><br>
     Your settings and to-do list are saved in <code id="datadir"></code><br>
     If something isn't working, the log is at <code id="logpath"></code><br>
+    <label id="autorow" class="hidden"><input type="checkbox" id="chkauto"> Start DeskPulse as soon as I sign in to Windows<br></label>
     <label><input type="checkbox" id="chkupd"> Check GitHub for new versions twice a day (sends only the version number)</label><br>
     Everything runs on this PC. Gmail and Google Calendar data go straight from Google to your PC.
   </footer>
@@ -283,6 +284,8 @@
     $("datadir").textContent = S.data_dir;
     $("logpath").textContent = S.log_path || "";
     $("chkupd").checked = S.check_updates !== false;
+    $("autorow").classList.toggle("hidden", S.autostart == null);
+    $("chkauto").checked = !!S.autostart;
     const up = S.update;
     $("updatebar").classList.toggle("hidden", !up);
     if (up) { $("updver").textContent = `DeskPulse ${up.version}`; $("updlink").href = up.url; }
@@ -330,6 +333,7 @@
   }
 
   $("chkupd").addEventListener("change", () => save({ check_updates: $("chkupd").checked }));
+  $("chkauto").addEventListener("change", async () => { await save({ autostart: $("chkauto").checked }); render(); });
 
   // ---- customize
   $("widgets").addEventListener("click", e => {

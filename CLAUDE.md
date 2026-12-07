@@ -14,7 +14,8 @@ A live, interactive Windows wallpaper. A small local Python server provides the 
 ## Where things live on a user's PC
 - App: `%LOCALAPPDATA%\Programs\DeskPulse` (a copy made by the installer)
 - User data: `%APPDATA%\DeskPulse\config.json` and `notes.txt`. Never in the repo folder. Both are gitignored.
-- Startup: a `DeskPulse.lnk` shortcut in the Startup folder and one in the Start menu (the Start menu one passes `--open-settings`)
+- Startup: a Task Scheduler task named `DeskPulse` that runs `DeskPulse.exe --at-sign-in` at the user's sign-in (`set_autostart` in `server.py`; the installers call `--autostart on|off`). If Windows refuses the task, a `DeskPulse.lnk` in the Startup folder is used instead. The Start menu shortcut passes `--open-settings`.
+- Lively: `%LOCALAPPDATA%\Lively Wallpaper` (`WallpaperLayout.json`, `logs\`). If the wallpaper page hasn't loaded 1, 3 or 10 minutes after start-up, `watch_wallpaper` asks Lively to show it again (Lively skips it when the screen isn't ready at boot).
 
 ## Working on it
 - The running wallpaper uses the **installed copy**, not this folder. After editing, copy the changed files to `%LOCALAPPDATA%\Programs\DeskPulse`, then restart the server. To restart, stop the `pythonw.exe` whose command line contains `server.py` and start `pythonw "%LOCALAPPDATA%\Programs\DeskPulse\server.py"`. Changes to `web/index.html` alone need no restart, because the wallpaper reloads itself.

@@ -192,7 +192,28 @@
   .pn:hover .px { opacity: 1; }
   .px:hover { background: rgba(255,255,255,.12); color: var(--text); }
   .pmore { margin-top: 6px; font-size: 11px; color: var(--faint); text-align: center; }
+  .pmore button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; }
   .phone:not(.on) .pstat { opacity: .45; }
+  .pbtns { margin-left: auto; display: flex; gap: 6px; }
+  .pbtns .pbtn { margin-left: 0; }
+  .pbtn .ub { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; margin-left: 4px; border-radius: 8px;
+    background: var(--c); color: #04110a; font-size: 10px; font-weight: 700; }
+  .pn { cursor: pointer; }
+  .pn .pr { flex: none; height: 22px; border: 0; border-radius: 7px; padding: 0 8px; background: rgba(61,220,132,.16); color: var(--c);
+    font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; opacity: 0; transition: opacity .2s, background .2s; }
+  .pn:hover .pr { opacity: 1; }
+  .pn .pr:hover { background: var(--c); color: #04110a; }
+
+  /* files, links and text from or to the phone */
+  .banner.xfer { top: auto; bottom: 22px; transform: translate(-50%, 150%); padding: 10px 10px 10px 14px; gap: 12px; max-width: min(620px, 80vw); }
+  .banner.xfer.show { transform: translate(-50%, 0); }
+  .xfer .xi { font-size: 22px; flex: none; }
+  .xfer .xt { flex: 1; min-width: 0; }
+  .xfer .xn { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xfer .xs { font-size: 12px; color: var(--muted); }
+  .xfer .xb { height: 3px; border-radius: 2px; background: rgba(255,255,255,.1); margin-top: 5px; overflow: hidden; }
+  .xfer .xb i { display: block; height: 100%; background: #3ddc84; transition: width .5s; }
+  .xfer .go { background: #3ddc84; color: #04110a; }
 
   /* incoming call + "your phone is ringing this PC" */
   .banner { position: fixed; top: 18px; left: 50%; z-index: 25; display: flex; align-items: center; gap: 14px; min-width: 320px;
@@ -418,6 +439,7 @@
     <button class="cbtn" id="cmute" title="Stop your phone ringing (the call keeps going)">🔕 Silence</button>
     <button class="cx" id="chide" title="Hide">×</button>
   </div>
+  <div class="banner xfer" id="xfer"></div>
   <div class="banner findpc" id="findpc">
     <div class="fring">📳</div>
     <div><b>Your phone is ringing this PC</b><span>Found it? Click Stop.</span></div>
@@ -813,6 +835,7 @@
   function renderPhone(force) {
     const P = S.phone || {}, d = P.device;
     renderCall(d);
+    renderTransfer(P);
     $("findpc").classList.toggle("show", !!P.find_pc);
     if (phoneBusy && !force) return;
     let html, status = "";
@@ -826,7 +849,10 @@
       html = `<div class="pstat">` +
         (b && b.charge >= 0 ? `<div class="pbatt${b.charging ? " chg" : ""}${b.low || b.charge <= 15 ? " low" : ""}"><span class="bico"><i style="width:${b.charge}%"></i></span>${b.charge}%${b.charging ? " ⚡" : ""}</div>` : "") +
         (sig ? `<div class="psig">${bars(sig.strength)}<span>${esc(sig.type)}</span></div>` : "") +
-        `<button class="pbtn" data-ph="ring" ${d.connected && d.can_ring ? "" : "disabled"} title="Ring your phone at full volume, even on silent">🔔 Ring</button></div>`;
+        `<div class="pbtns">` +
+        (d.can_text ? `<button class="pbtn" data-ph="texts" title="Read and send texts">💬${d.unread_texts ? `<span class="ub">${d.unread_texts}</span>` : ""}</button>` : "") +
+        (d.can_share ? `<button class="pbtn" data-ph="files" ${d.connected ? "" : "disabled"} title="Send files or a link to your phone">📤</button>` : "") +
+        `<button class="pbtn" data-ph="ring" ${d.connected && d.can_ring ? "" : "disabled"} title="Ring your phone at full volume, even on silent">🔔 Ring</button></div></div>`;
       if (!d.connected) {
         html += `<div class="hint" style="margin-top:1vh">${d.last_seen ? "Last seen " + ago(d.last_seen * 1000) + " ago. " : ""}It reconnects when your phone is on the same Wi-Fi with KDE Connect running.</div>`;
       } else if (list.length) {
@@ -834,8 +860,9 @@
           (n.icon ? `<img class="pic" src="/api/phone-icon?k=${esc(n.icon)}" alt="">` : `<div class="pic">${esc((n.app || "?").slice(0, 1).toUpperCase())}</div>`) +
           `<div class="ptx"><div class="pt"><b>${esc(n.title || n.app)}</b><span>${esc(n.title ? n.app : "")}${n.title && n.app ? " · " : ""}${ago(n.time)}</span></div>` +
           (n.text ? `<div class="ps">${esc(n.text)}</div>` : "") +
-          `</div><button class="px" data-ph="dismiss" title="${n.clearable ? "Dismiss on your phone" : "Hide"}">×</button></div>`).join("")}</div>` +
-          (d.notification_count > 3 ? `<div class="pmore">+${d.notification_count - 3} more on your phone</div>` : "");
+          `</div>${n.reply ? `<button class="pr" data-ph="reply" title="Reply from this PC">Reply</button>` : ""}` +
+          `<button class="px" data-ph="dismiss" title="${n.clearable ? "Dismiss on your phone" : "Hide"}">×</button></div>`).join("")}</div>` +
+          (d.notification_count > 3 ? `<div class="pmore"><button data-ph="notes">+${d.notification_count - 3} more</button></div>` : "");
         shownNotes = new Set(list.slice(0, 3).map(n => n.id));
       } else {
         html += `<div class="hint" style="margin-top:1vh">No notifications</div>`;
@@ -857,9 +884,19 @@
     renderPhone(true);
     return j;
   }
+  const openPhone = (view, id) => post("/api/phone", { action: "open", view, id });
   $("phbody").addEventListener("click", e => {
-    const b = e.target.closest("[data-ph]"); if (!b) return;
-    if (b.dataset.ph === "ring") {
+    const b = e.target.closest("[data-ph]");
+    if (!b) {   // clicking a notification opens it on the Phone page (where you can reply)
+      const row = e.target.closest(".pn");
+      if (row) openPhone("note", row.dataset.id);
+      return;
+    }
+    if (b.dataset.ph === "texts") openPhone("messages");
+    else if (b.dataset.ph === "files") openPhone("files");
+    else if (b.dataset.ph === "notes") openPhone("notifications");
+    else if (b.dataset.ph === "reply") openPhone("note", b.closest(".pn").dataset.id);
+    else if (b.dataset.ph === "ring") {
       b.classList.add("busy"); b.textContent = "🔔 Ringing…";
       phoneBusy = true;
       post("/api/phone", { action: "ring" }).then(j => setTimeout(() => { phoneBusy = false; renderPhone(true); }, j.ok ? 2500 : 0));
@@ -868,6 +905,41 @@
       setTimeout(() => phoneAction({ action: "dismiss", id: row.dataset.id }), 250);
     }
   });
+  // the newest file, link or text that came from (or went to) the phone in the last few minutes
+  let xferKey = "", xferHidden = new Set();
+  function renderTransfer(P) {
+    const box = $("xfer"), now = Date.now() / 1000;
+    const t = (P.transfers || []).find(t => !xferHidden.has(t.id) &&
+      (["waiting", "sending", "receiving"].includes(t.state) || now - t.time < (t.dir === "out" || t.kind !== "file" ? 12 : 180)));
+    if (!t) { box.classList.remove("show"); xferKey = ""; return; }
+    const key = JSON.stringify(t);
+    if (key === xferKey) return;
+    xferKey = key;
+    const phoneName = (P.device && P.device.name) || "your phone";
+    const pct = t.size ? Math.round(100 * t.done / t.size) : 0;
+    let icon = t.dir === "in" ? "⬇️" : "⬆️", name = t.name, sub = "", btns = "";
+    if (t.kind === "link") { icon = "🔗"; sub = t.dir === "in" ? "Link from " + phoneName : "Opened on " + phoneName; if (t.dir === "in") btns = `<button class="go" data-x="open">Open</button>`; }
+    else if (t.kind === "text") { icon = "📋"; name = t.name || "Text"; sub = t.dir === "in" ? "Copied from " + phoneName + " · paste it anywhere" : "On " + phoneName + "'s clipboard"; }
+    else if (t.state === "failed") { sub = (t.dir === "in" ? "Couldn't receive it: " : "Couldn't send it: ") + (t.error || ""); }
+    else if (t.state === "waiting") sub = "Waiting for " + phoneName + "…";
+    else if (t.state === "sending" || t.state === "receiving") sub = (t.state === "sending" ? "Sending to " : "Receiving from ") + phoneName + " · " + pct + "%";
+    else if (t.dir === "in") { sub = "Saved to Downloads"; btns = `<button class="go" data-x="open">Open</button><button class="cbtn" data-x="folder">Show in folder</button>`; }
+    else sub = "Sent to " + phoneName + " ✓";
+    const busy = ["waiting", "sending", "receiving"].includes(t.state);
+    box.innerHTML = `<div class="xi">${icon}</div><div class="xt"><div class="xn">${esc(name)}</div><div class="xs">${esc(sub)}</div>` +
+      (busy ? `<div class="xb"><i style="width:${pct}%"></i></div>` : "") + `</div>${btns}<button class="cx" data-x="hide" title="Hide">×</button>`;
+    box.dataset.id = t.id;
+    box.classList.add("show");
+  }
+  $("xfer").addEventListener("click", e => {
+    const b = e.target.closest("[data-x]"); if (!b) return;
+    const id = Number($("xfer").dataset.id);
+    if (b.dataset.x === "open") post("/api/phone", { action: "open_file", id });
+    if (b.dataset.x === "folder") post("/api/phone", { action: "show_file", id });
+    xferHidden.add(id);
+    renderTransfer(S.phone || {});
+  });
+
   let callKey = "";
   function renderCall(d) {
     const c = d && d.call, bar = $("callbar");

@@ -42,7 +42,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import credstore
 
 APP_NAME = "DeskPulse"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 IS_WINDOWS = sys.platform == "win32"
 FROZEN = getattr(sys, "frozen", False)  # running as DeskPulse.exe (built with PyInstaller)
 # where web/ lives: inside the PyInstaller bundle, or next to this file when run from source

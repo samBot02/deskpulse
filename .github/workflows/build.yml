@@ -65,6 +65,21 @@ jobs:
           if (-not $ok -or $s.StatusCode -ne 200) { throw "DeskPulse.exe didn't start" }
           "DeskPulse.exe started and answered"
 
+      - name: Check it can start at sign-in
+        shell: pwsh
+        run: |
+          $log = "$env:APPDATA\DeskPulse\deskpulse.log"
+          $p = Start-Process dist\DeskPulse\DeskPulse.exe -ArgumentList '--autostart', 'on' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue; throw "--autostart on failed ($($p.ExitCode))" }
+          $xml = schtasks /Query /TN DeskPulse /XML | Out-String
+          if ($xml -notmatch 'LogonTrigger' -or $xml -notmatch 'DeskPulse\.exe' -or $xml -notmatch '--at-sign-in') { $xml; throw "the sign-in task looks wrong" }
+          $p = Start-Process dist\DeskPulse\DeskPulse.exe -ArgumentList '--autostart', 'off' -Wait -PassThru
+          schtasks /Query /TN DeskPulse 2>&1 | Out-Null
+          $still = $LASTEXITCODE -eq 0
+          if ($p.ExitCode -ne 0 -or $still) { Get-Content $log -ErrorAction SilentlyContinue; throw "--autostart off didn't remove the task" }
+          "sign-in task created and removed"
+          exit 0
+
       - name: Build the installer
         shell: pwsh
         run: |

@@ -15,6 +15,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
@@ -566,6 +567,250 @@ class HttpSecurityTests(TempDataDir):
         status, data, _ = self.post("/api/gmail", {"action": "open", "uid": "12345"})
         self.assertEqual(status, 400)
         self.assertFalse(json.loads(data)["ok"])
+
+    def test_wallpaper_page_counts_as_showing(self):
+        seen = threading.Event()
+        with mock.patch.object(server, "_wallpaper_seen", seen):
+            self.request("GET", "/settings")
+            self.request("GET", "/api/state", headers={"Host": "evil.example:80"})
+            self.assertFalse(seen.is_set())
+            self.request("GET", "/api/state")
+            self.assertTrue(seen.is_set())
+
+
+TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+
+
+class AutostartTests(TempDataDir):
+    """Starting at sign-in: a Task Scheduler task, with a Startup shortcut as the fallback."""
+
+    def setUp(self):
+        super().setUp()
+        self.lnk = os.path.join(self.dir, "Startup", "DeskPulse.lnk")
+        os.makedirs(os.path.dirname(self.lnk))
+        self.calls, self.task_xml, self.results = [], None, {}
+        for p in (mock.patch.object(server, "IS_WINDOWS", True),
+                  mock.patch.object(server, "startup_shortcut", lambda: self.lnk),
+                  mock.patch.object(server, "startup_folder", lambda: os.path.dirname(self.lnk)),
+                  mock.patch.object(server, "current_user_id", lambda: "S-1-5-21-1-2-3-1001"),
+                  mock.patch.object(server, "run_hidden", self.fake_run),
+                  mock.patch.dict(server._autostart_cache, {"at": None, "on": None})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_run(self, args, timeout=30, env=None):
+        self.calls.append(args)
+        verb = args[1] if args[0] == "schtasks" else args[0]
+        if verb == "/Create":
+            with open(args[args.index("/XML") + 1], encoding="utf-16") as f:
+                self.task_xml = f.read()
+        return self.results.get(verb, (0, ""))
+
+    def test_task_definition(self):
+        xml = server.autostart_task_xml("S-1-5-21-9", r"C:\Apps & Co\DeskPulse.exe", "--at-sign-in", r"C:\Apps & Co")
+        root = ET.fromstring(xml.encode("utf-16"))
+        get = lambda path: root.find(path, TASK_NS).text
+        self.assertEqual(get("t:Triggers/t:LogonTrigger/t:UserId"), "S-1-5-21-9")  # only my own sign-in
+        self.assertEqual(get("t:Principals/t:Principal/t:UserId"), "S-1-5-21-9")
+        self.assertEqual(get("t:Principals/t:Principal/t:LogonType"), "InteractiveToken")
+        self.assertEqual(get("t:Principals/t:Principal/t:RunLevel"), "LeastPrivilege")
+        self.assertEqual(get("t:Settings/t:DisallowStartIfOnBatteries"), "false")  # laptops on battery too
+        self.assertEqual(get("t:Settings/t:StopIfGoingOnBatteries"), "false")
+        self.assertEqual(get("t:Settings/t:ExecutionTimeLimit"), "PT0S")  # never stopped after 3 days
+        self.assertEqual(get("t:Actions/t:Exec/t:Command"), '"C:\\Apps & Co\\DeskPulse.exe"')
+        self.assertEqual(get("t:Actions/t:Exec/t:Arguments"), "--at-sign-in")
+        self.assertIsNone(root.find("t:Triggers/t:LogonTrigger/t:Delay", TASK_NS))  # no delay
+
+    def test_command_for_the_exe(self):
+        with mock.patch.object(server, "FROZEN", True), \
+                mock.patch.object(server.sys, "executable", os.path.join(self.dir, "DeskPulse.exe")):
+            exe, args, wd = server.autostart_command()
+        self.assertEqual(exe, os.path.join(self.dir, "DeskPulse.exe"))
+        self.assertEqual(args, "--at-sign-in")
+        self.assertEqual(wd, self.dir)
+
+    def test_command_from_source(self):
+        with mock.patch.object(server, "FROZEN", False):
+            exe, args, wd = server.autostart_command()
+        self.assertIn(os.path.abspath(server.__file__), args)
+        self.assertTrue(args.endswith(" --at-sign-in"))
+
+    def test_on_creates_the_task_and_drops_the_old_shortcut(self):
+        open(self.lnk, "w").close()
+        self.assertTrue(server.set_autostart(True))
+        create = next(c for c in self.calls if c[:2] == ["schtasks", "/Create"])
+        self.assertEqual(create[create.index("/TN") + 1], "DeskPulse")
+        self.assertIn("S-1-5-21-1-2-3-1001", self.task_xml)
+        self.assertFalse(os.path.exists(create[create.index("/XML") + 1]))  # temp file cleaned up
+        self.assertFalse(os.path.exists(self.lnk))
+
+    def test_on_falls_back_to_a_startup_shortcut(self):
+        self.results["/Create"] = (1, "ERROR: Access is denied.")
+        made = []
+        with mock.patch.object(server, "_make_startup_shortcut", lambda *a: made.append(a) or True):
+            self.assertTrue(server.set_autostart(True))
+        self.assertEqual(len(made), 1)
+        self.assertIn("--at-sign-in", made[0][1])
+
+    def test_off_removes_task_and_shortcut(self):
+        open(self.lnk, "w").close()
+        self.results["/Query"] = (1, "ERROR: The system cannot find the file specified.")
+        self.assertTrue(server.set_autostart(False))
+        self.assertIn(["schtasks", "/Delete", "/TN", "DeskPulse", "/F"], self.calls)
+        self.assertFalse(os.path.exists(self.lnk))
+
+    def test_state(self):
+        self.results["/Query"] = (0, "<Task><Settings><Enabled>true</Enabled></Settings></Task>")
+        self.assertTrue(server.autostart_state())
+        server._autostart_cache["at"] = None
+        self.results["/Query"] = (0, "<Task><Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>"
+                                     "<Settings><IdleSettings/><Enabled>false</Enabled></Settings></Task>")
+        self.assertFalse(server.autostart_state())  # switched off in Task Scheduler
+        server._autostart_cache["at"] = None
+        self.results["/Query"] = (1, "not found")
+        self.assertFalse(server.autostart_state())
+        open(self.lnk, "w").close()
+        server._autostart_cache["at"] = None
+        self.assertTrue(server.autostart_state())  # an older install's shortcut
+
+    def test_state_is_cached(self):
+        self.results["/Query"] = (1, "not found")
+        server.autostart_state()
+        server.autostart_state()
+        self.assertEqual(sum(c[1] == "/Query" for c in self.calls), 1)
+
+    def test_settings_switch(self):
+        self.results["/Query"] = (1, "not found")
+        self.assertFalse(server.get_settings()["autostart"])
+        with mock.patch.object(server, "set_autostart", return_value=True) as sa:
+            server.save_settings({"autostart": True})
+        sa.assert_called_once_with(True)
+        with mock.patch.object(server, "set_autostart", return_value=False):
+            with self.assertRaises(ValueError):
+                server.save_settings({"autostart": True})
+
+    def test_installer_flag(self):
+        for argv, want in ((["--autostart", "on"], True), (["--autostart", "off"], False)):
+            with mock.patch.object(server.sys, "argv", ["DeskPulse.exe"] + argv), \
+                    mock.patch.object(server, "set_autostart", return_value=True) as sa, \
+                    self.assertRaises(SystemExit) as ex:
+                server.main()
+            sa.assert_called_once_with(want)
+            self.assertEqual(ex.exception.code, 0)
+
+
+class AutostartElsewhereTests(TempDataDir):
+    @unittest.skipIf(server.IS_WINDOWS, "Windows has it")
+    def test_not_offered(self):
+        self.assertIsNone(server.get_settings()["autostart"])
+        self.assertFalse(server.set_autostart(True))
+        server.save_settings({"autostart": True})  # ignored, no error
+
+
+@unittest.skipUnless(server.IS_WINDOWS and os.environ.get("CI"), "creates a real scheduled task: CI only")
+class RealSignInTaskTests(TempDataDir):
+    """On the Windows CI runner: Task Scheduler accepts the definition, and it can be removed again."""
+
+    def test_create_and_remove(self):
+        name = f"DeskPulse-test-{os.getpid()}"
+        lnk = os.path.join(self.dir, "DeskPulse.lnk")
+        with mock.patch.object(server, "AUTOSTART_TASK", name), \
+                mock.patch.object(server, "startup_shortcut", lambda: lnk):
+            try:
+                self.assertTrue(server.current_user_id().startswith("S-1-"))
+                self.assertTrue(server.set_autostart(True))
+                self.assertTrue(server.autostart_task_on())
+                code, out = server.run_hidden(["schtasks", "/Query", "/TN", name, "/XML"])
+                self.assertIn("<LogonType>InteractiveToken</LogonType>", out)
+                self.assertFalse(os.path.exists(lnk))  # the task, not the fallback
+            finally:
+                self.assertTrue(server.set_autostart(False))
+            self.assertFalse(server.autostart_task_on())
+
+
+class WallpaperCheckTests(unittest.TestCase):
+    """Putting the wallpaper back when Lively skipped it at start-up."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.wp = os.path.join(self.dir, "Library", "wallpapers", "deskpulse")
+        os.makedirs(self.wp)
+        self.info("DeskPulse")
+
+    def info(self, title):
+        with open(os.path.join(self.wp, "LivelyInfo.json"), "w", encoding="utf-8-sig") as f:
+            json.dump({"Title": title, "Type": 1}, f)
+
+    def layout(self, items, raw=None):
+        with open(os.path.join(self.dir, "WallpaperLayout.json"), "w", encoding="utf-8-sig") as f:
+            f.write(raw if raw is not None else json.dumps(items))
+
+    def entry(self, primary=True, path=None):
+        return {"LivelyScreen": {"DeviceName": "\\\\.\\DISPLAY1", "IsPrimary": primary}, "LivelyInfoPath": path or self.wp}
+
+    def test_finds_deskpulse_on_the_main_screen(self):
+        self.layout([self.entry()])
+        self.assertEqual(server.lively_deskpulse_folder(self.dir), self.wp)
+
+    def test_older_name(self):
+        self.info("Unread Wallpaper")
+        self.layout([self.entry()])
+        self.assertEqual(server.lively_deskpulse_folder(self.dir), self.wp)
+
+    def test_other_wallpaper_or_screen_left_alone(self):
+        self.info("Some video")
+        self.layout([self.entry()])
+        self.assertIsNone(server.lively_deskpulse_folder(self.dir))
+        self.info("DeskPulse")
+        self.layout([self.entry(primary=False)])
+        self.assertIsNone(server.lively_deskpulse_folder(self.dir))
+        self.layout([self.entry(path=os.path.join(self.dir, "gone"))])
+        self.assertIsNone(server.lively_deskpulse_folder(self.dir))
+
+    def test_missing_or_broken_layout(self):
+        self.assertIsNone(server.lively_deskpulse_folder(self.dir))
+        for raw in ("{broken", "{}", "[1, null, {}]", '[{"LivelyScreen": {"IsPrimary": true}, "LivelyInfoPath": 5}]'):
+            self.layout(None, raw=raw)
+            self.assertIsNone(server.lively_deskpulse_folder(self.dir))
+
+    def test_reshow_asks_lively(self):
+        with mock.patch.object(server, "find_lively", return_value="Lively.exe"), \
+                mock.patch.object(server, "lively_deskpulse_folder", return_value=self.wp), \
+                mock.patch.object(server, "lively_running", return_value=True), \
+                mock.patch.object(server.subprocess, "Popen") as popen:
+            self.assertTrue(server.reshow_wallpaper())
+        self.assertEqual(popen.call_args[0][0], ["Lively.exe", "setwp", "--file", self.wp])
+
+    def test_reshow_doesnt_start_lively_or_change_another_wallpaper(self):
+        for running, folder in ((False, self.wp), (True, None)):
+            with mock.patch.object(server, "find_lively", return_value="Lively.exe"), \
+                    mock.patch.object(server, "lively_deskpulse_folder", return_value=folder), \
+                    mock.patch.object(server, "lively_running", return_value=running), \
+                    mock.patch.object(server.subprocess, "Popen") as popen:
+                self.assertFalse(server.reshow_wallpaper())
+            popen.assert_not_called()
+
+    def test_watch_tries_a_few_times(self):
+        seen = threading.Event()
+        with mock.patch.object(server, "reshow_wallpaper") as reshow:
+            server.watch_wallpaper(tries=(0, 0, 0), seen=seen)
+        self.assertEqual(reshow.call_count, 3)
+
+    def test_watch_stops_once_the_wallpaper_shows(self):
+        seen = threading.Event()
+        with mock.patch.object(server, "reshow_wallpaper", side_effect=lambda: seen.set()) as reshow:
+            server.watch_wallpaper(tries=(0, 0, 0), seen=seen)
+        self.assertEqual(reshow.call_count, 1)
+        seen.set()
+        with mock.patch.object(server, "reshow_wallpaper") as reshow:
+            server.watch_wallpaper(tries=(0, 0), seen=seen)
+        reshow.assert_not_called()
+
+    def test_watch_survives_errors(self):
+        with mock.patch.object(server, "reshow_wallpaper", side_effect=OSError("boom")) as reshow:
+            server.watch_wallpaper(tries=(0, 0), seen=threading.Event())
+        self.assertEqual(reshow.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ Windows may show **"Windows protected your PC"** the first time, because the ins
 The installer:
 
 - puts DeskPulse in `%LOCALAPPDATA%\Programs\DeskPulse` and adds it to the Start menu
-- starts DeskPulse when you sign in (you can untick this)
+- starts DeskPulse the moment you sign in (you can untick this, or switch it at the bottom of the settings page). It uses a Task Scheduler task because Windows holds back apps in the Startup folder for a while after sign-in.
 - installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) if needed (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
 
 To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too.
@@ -73,6 +73,7 @@ Open Windows **Settings → Apps → Installed apps**, find **DeskPulse** and cl
 - **Weather or calendar shows an error right after you turn on your PC:** your internet probably wasn't connected yet. DeskPulse tries again after a minute, and refreshes as soon as your PC wakes from sleep. While it can't reach your calendar, it keeps showing the events it already had.
 - **Something else is wrong:** the log at `%APPDATA%\DeskPulse\deskpulse.log` usually says why. The settings page footer shows its exact location.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
+- **The desktop is plain after Windows restarted itself (e.g. for an update):** Lively sometimes starts before the screen is ready and skips the wallpaper. DeskPulse notices when the wallpaper hasn't loaded a minute after start-up and asks Lively to show it again (a few tries). If it's still plain, open Lively from the tray and click DeskPulse.
 
 ## For developers
 

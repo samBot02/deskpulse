@@ -5,7 +5,7 @@
 #   1. Makes sure Python 3.10+ is installed (installs Python 3.12 with winget if not)
 #   2. Installs the Python packages DeskPulse needs (calendar + now-playing support)
 #   3. Copies DeskPulse to %LOCALAPPDATA%\Programs\DeskPulse
-#   4. Adds DeskPulse to the Start menu and to Windows startup
+#   4. Adds DeskPulse to the Start menu and starts it as soon as you sign in (a Task Scheduler task)
 #   5. Installs Lively Wallpaper (free, open source) if needed and sets DeskPulse as your wallpaper
 #   6. Opens the settings page so you can connect Gmail, Google Calendar and your city
 
@@ -85,7 +85,7 @@ foreach ($f in 'config.json', 'notes.txt') {
 Ok "Done"
 
 # ---------------------------------------------------------------- 4. shortcuts
-Step "Adding Start menu and startup shortcuts"
+Step "Adding a Start menu shortcut and starting DeskPulse at sign-in"
 $ws = New-Object -ComObject WScript.Shell
 function New-Shortcut($path, $argsLine, $desc) {
     $s = $ws.CreateShortcut($path)
@@ -99,9 +99,14 @@ function New-Shortcut($path, $argsLine, $desc) {
 $startup = [Environment]::GetFolderPath('Startup')
 $programs = [Environment]::GetFolderPath('Programs')
 Remove-Item (Join-Path $startup 'Unread Wallpaper.lnk') -ErrorAction SilentlyContinue   # older version
-New-Shortcut (Join-Path $startup "$AppName.lnk") "`"$Dest\server.py`"" 'Starts DeskPulse at login'
 New-Shortcut (Join-Path $programs "$AppName.lnk") "`"$Dest\server.py`" --open-settings" 'DeskPulse settings'
-Ok "DeskPulse will start when you log in. Find 'DeskPulse' in the Start menu to open settings."
+# a sign-in task starts right away (the Startup folder waits a while); it falls back to a Startup shortcut itself
+$auto = Start-Process $PythonW -ArgumentList "`"$Dest\server.py`" --autostart on" -WorkingDirectory $Dest -Wait -PassThru
+if ($auto.ExitCode -eq 0) {
+    Ok "DeskPulse will start as soon as you sign in. Find 'DeskPulse' in the Start menu to open settings."
+} else {
+    Warn "Couldn't set DeskPulse to start at sign-in (details in $DataDir\deskpulse.log)."
+}
 
 # ---------------------------------------------------------------- start it
 Step "Starting DeskPulse"

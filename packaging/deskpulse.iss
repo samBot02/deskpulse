@@ -55,20 +55,28 @@ Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{userstartup}\Unread Wallpaper.lnk"
-; old shortcuts pointed at pythonw + server.py; they are re-created below for the exe
+; old shortcuts pointed at pythonw + server.py; the Start menu one is re-created below for the exe,
+; and the Startup one is replaced by a sign-in task ("--autostart on" below)
 Type: files; Name: "{userstartup}\DeskPulse.lnk"
 Type: files; Name: "{userprograms}\DeskPulse.lnk"
 
+[UninstallDelete]
+; only made when Windows refuses the sign-in task (see set_autostart in server.py)
+Type: files; Name: "{userstartup}\DeskPulse.lnk"
+
 [Icons]
 Name: "{userprograms}\DeskPulse"; Filename: "{app}\DeskPulse.exe"; Parameters: "--open-settings"; Comment: "DeskPulse settings"
-Name: "{userstartup}\DeskPulse"; Filename: "{app}\DeskPulse.exe"; Comment: "Starts DeskPulse at sign-in"; Tasks: startup
 
 [Run]
+; start at sign-in: a Task Scheduler task, which starts right away (the Startup folder waits a while)
+Filename: "{app}\DeskPulse.exe"; Parameters: "--autostart on"; Flags: runhidden waituntilterminated; StatusMsg: "Setting DeskPulse to start when you sign in..."; Tasks: startup
+Filename: "{app}\DeskPulse.exe"; Parameters: "--autostart off"; Flags: runhidden waituntilterminated; Tasks: not startup
 Filename: "{app}\DeskPulse.exe"; Flags: nowait; StatusMsg: "Starting DeskPulse..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\setup-lively.ps1"""; Flags: runhidden waituntilterminated; StatusMsg: "Setting DeskPulse as your wallpaper (this can take a minute)..."; Tasks: lively
 Filename: "{app}\DeskPulse.exe"; Parameters: "--open-settings"; Description: "Open DeskPulse settings to connect Gmail, Calendar and your city"; Flags: postinstall nowait unchecked
 
 [UninstallRun]
+Filename: "{app}\DeskPulse.exe"; Parameters: "--autostart off"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\setup-lively.ps1"" -Remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveWallpaper"
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im DeskPulse.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopDeskPulse"
 

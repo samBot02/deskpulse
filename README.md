@@ -63,10 +63,14 @@ DeskPulse talks to the **KDE Connect** app on your phone using KDE Connect's ope
 - **Ring** your phone at full volume, even when it's on silent
 - **Ring this PC** from the KDE Connect app to find your laptop. DeskPulse plays an alarm and shows a **Stop** button.
 - on a laptop, the PC's battery shows in the KDE Connect app
+- 💬 **Texts:** read your conversations and send texts from the PC, with your contacts' names. Click 💬 on the phone card, or open **DeskPulse** › Settings › **Open the Phone page**. The Phone page opens in your normal browser, where typing works properly.
+- ↩️ **Reply** to WhatsApp, Messages and other chat notifications from the PC, and press their buttons (like *Mark as read*). Click a notification on the wallpaper to open it.
+- 📋 **Shared clipboard:** copy on the PC, paste on the phone, and the other way round. Passwords copied from password managers stay on the PC. On Android 10 and later the phone only sends its clipboard when you tap *Send clipboard* in KDE Connect.
+- 📤 **Files and links both ways:** drop files on the Phone page (or click 📤 on the phone card), or right-click files in File Explorer › **Send to** › **Phone (DeskPulse)**. Share a file or link from any app on the phone to this PC: files land in your Downloads folder and links open in your browser. Text you share goes on the PC clipboard.
 
-**Coming next:** reading and replying to texts, quick replies to chat notifications, a shared clipboard, sending files and links both ways, your phone's music on the Now playing card, using the phone as a trackpad and remote, phone screen mirroring and apps in their own windows, recent photos, and Do Not Disturb.
+**Coming next:** your phone's music on the Now playing card, using the phone as a trackpad and remote, phone screen mirroring and apps in their own windows, recent photos, and Do Not Disturb.
 
-**After pairing,** open this PC in the KDE Connect app and allow what you want to share. Notifications need the *Notification sync* permission; calls need the *Telephony integration* permissions.
+**After pairing,** open this PC in the KDE Connect app and allow what you want to share. Notifications need the *Notification sync* permission; calls need the *Telephony integration* permissions; texts need the *SMS* plugin and its permissions; contact names need the *Contacts* plugin. Settings has switches for the shared clipboard and for opening links from the phone straight away.
 
 ## Privacy and security
 
@@ -74,7 +78,7 @@ DeskPulse talks to the **KDE Connect** app on your phone using KDE Connect's ope
 - **Your settings and to-do list** are kept in `%APPDATA%\DeskPulse`, never in the app folder.
 - **Only your own PC can use the app:** it listens on `127.0.0.1` only, refuses requests from other websites, and checks the `Host` header so a malicious site can't use DNS tricks to read your data.
 - **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed) and [Open-Meteo](https://open-meteo.com) for the weather in your chosen city.
-- **Your phone** connects straight to your PC over your own network, never through the internet. The connection is encrypted (TLS), and each side remembers the other's certificate when you pair, so nothing else can pretend to be your phone. A device you haven't paired can only ask to pair, and you have to accept it in Settings. The phone link is off until you turn it on, and then it listens on ports 1714-1764 of your local network (the KDE Connect ports). The installer opens those only for home and work (private) networks. Notifications are kept in memory and never written to disk. The link's private key is stored encrypted in `%APPDATA%\DeskPulse`, and its password is in Windows Credential Manager.
+- **Your phone** connects straight to your PC over your own network, never through the internet. The connection is encrypted (TLS), and each side remembers the other's certificate when you pair, so nothing else can pretend to be your phone. A device you haven't paired can only ask to pair, and you have to accept it in Settings. The phone link is off until you turn it on, and then it listens on ports 1714-1764 of your local network (the KDE Connect ports). The installer opens those only for home and work (private) networks. Notifications, texts and contacts are kept in memory and never written to disk or to the log. Files are sent only to the phone you paired (it has to show the certificate saved at pairing), and links from the phone are only opened if they're ordinary web links. Files from the phone that could run programs (like `.exe` or `.bat`) are never opened for you; DeskPulse only shows them in their folder. The link's private key is stored encrypted in `%APPDATA%\DeskPulse`, and its password is in Windows Credential Manager.
 - An app password can be revoked any time at <https://myaccount.google.com/apppasswords>. A calendar's secret address can be reset in Google Calendar.
 
 ## Uninstall
@@ -89,6 +93,8 @@ Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks
 - **My phone doesn't show up in Settings:** both need to be on the same Wi-Fi (guest networks usually keep devices apart), with KDE Connect open on the phone. If Settings says Windows treats your network as **Public**, click **Make it Private** (only for your home Wi-Fi). If it says the firewall isn't letting your phone in, click **Allow it**. You can also tap ⋮ → **Add devices by IP** in the app and type the PC's address that Settings shows.
 - **Settings says port 1716 is in use:** another KDE Connect program (like KDE Connect for Windows) is running. Close it, then turn the phone link off and on.
 - **No notifications from the phone:** in the KDE Connect app, open this PC, tap **Notification sync** and give it permission.
+- **No texts on the Phone page:** in the KDE Connect app, open this PC's plugin settings, turn on **SMS** and allow its permissions. Turn on **Contacts** for names instead of numbers.
+- **A file doesn't arrive on the phone:** keep KDE Connect open on the phone until it's done, and check **Share and receive** is on for this PC.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
 
 ## For developers

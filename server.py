@@ -67,6 +67,29 @@ DEFAULT_CONFIG = {
     "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal"},
 }
 WIDGET_KEYS = tuple(DEFAULT_CONFIG["widgets"])
+# the movable cards, and the default order: one list per column, top to bottom
+CARD_KEYS = ("weather", "countdown", "gmail", "calendar", "media", "todo", "system")
+DEFAULT_LAYOUT = [["weather", "countdown"], ["gmail", "calendar"], ["media", "todo", "system"]]
+DEFAULT_CONFIG["layout"] = DEFAULT_LAYOUT
+
+
+def clean_layout(layout):
+    """Exactly 3 columns; every card exactly once (unknown ones dropped, missing ones added back)."""
+    cols, seen = [], set()
+    for col in (layout if isinstance(layout, list) else [])[:3]:
+        keep = []
+        for k in (col if isinstance(col, list) else []):
+            if k in CARD_KEYS and k not in seen:
+                keep.append(k)
+                seen.add(k)
+        cols.append(keep)
+    while len(cols) < 3:
+        cols.append([])
+    for k in CARD_KEYS:
+        if k not in seen:
+            home = next(i for i, c in enumerate(DEFAULT_LAYOUT) if k in c)
+            cols[home].append(k)
+    return cols
 LOOK_CHOICES = {"theme": ("auto", "night", "dawn", "day", "dusk"), "clock": ("auto", "12", "24"),
                 "size": ("compact", "normal", "large")}
 
@@ -732,6 +755,7 @@ def get_settings():
         "countdowns": cfg.get("countdowns", []),
         "widgets": {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS},
         "look": cfg["look"],
+        "layout": clean_layout(cfg.get("layout")),
         "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err},
     }
 
@@ -746,6 +770,8 @@ def save_settings(body):
     def apply(cfg):
         if "name" in body:
             cfg["name"] = clean_str(body["name"], 40)
+        if "layout" in body:
+            cfg["layout"] = clean_layout(body["layout"] or DEFAULT_LAYOUT)
         if "widgets" in body:
             cw = cfg.setdefault("widgets", {})
             for k, v in (body["widgets"] or {}).items():
@@ -914,6 +940,7 @@ class Handler(SimpleHTTPRequestHandler):
             data["name"] = cfg.get("name", "")
             data["widgets"] = {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS}
             data["look"] = cfg["look"]
+            data["layout"] = clean_layout(cfg.get("layout"))
             data["page_version"] = int(os.path.getmtime(os.path.join(WEB_DIR, "index.html")))
             data["calendar_on"] =any(cfg["calendar"].get("ical_urls") or [])
             body = json.dumps(data).encode()

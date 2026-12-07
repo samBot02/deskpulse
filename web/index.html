@@ -156,6 +156,28 @@
   .cdi .n small { font-size: .38em; color: var(--muted); margin-left: 4px; }
   .cdi .l { margin-top: 4px; font-size: clamp(11px, .78vw, 13px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+  /* ---------- edit layout ---------- */
+  .editbtn { position: fixed; right: 50px; bottom: 10px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; border: 0;
+    background: rgba(255,255,255,.06); color: rgba(255,255,255,.45); font-size: 15px; cursor: pointer; transition: all .3s; }
+  .editbtn:hover { background: rgba(255,255,255,.16); color: #fff; }
+  .editbar { position: fixed; top: 18px; left: 50%; transform: translate(-50%, -120%); z-index: 20; display: flex; align-items: center; gap: 12px;
+    padding: 10px 12px 10px 18px; border-radius: 16px; background: rgba(20,21,30,.88); border: 1px solid var(--glass-edge);
+    backdrop-filter: blur(20px); box-shadow: 0 16px 50px rgba(0,0,0,.45); font-size: 14px; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+  body.editing .editbar { transform: translate(-50%, 0); }
+  .editbar button { border: 0; border-radius: 10px; padding: 7px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .editbar .done { background: var(--accent); color: #0b0b12; }
+  .editbar .reset { background: rgba(255,255,255,.1); color: var(--text); }
+  body.editing .card { cursor: grab; outline: 1.5px dashed rgba(255,255,255,.28); outline-offset: 3px; animation: wiggle .9s ease-in-out infinite alternate; }
+  body.editing .card:nth-child(2n) { animation-delay: -.45s; }
+  body.editing .card * { pointer-events: none; }
+  body.editing .card[hidden]:not(.off) { display: block; opacity: .55; }
+  body.editing .col { min-height: 120px; border-radius: 24px; outline: 1.5px dashed rgba(255,255,255,.1); outline-offset: 8px; }
+  body.editing .col.off { display: flex !important; }
+  @keyframes wiggle { from { transform: rotate(-.35deg); } to { transform: rotate(.35deg); } }
+  .card.dragging { position: fixed; z-index: 30; pointer-events: none; animation: none !important; cursor: grabbing;
+    transform: rotate(1.5deg) scale(1.03); box-shadow: 0 30px 80px rgba(0,0,0,.6); opacity: .95; }
+  .drop-ph { border-radius: 22px; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
   /* show / hide + sizes (set from Settings → Customize) */
   .off { display: none !important; }
   body[data-size="compact"] main { zoom: .86; }
@@ -230,7 +252,7 @@
   .stat .k { margin-top: 5px; font-size: 11px; color: var(--muted); }
   @property --p { syntax: "<number>"; inherits: false; initial-value: 0; }
 
-  .status { position: fixed; right: 54px; bottom: 16px; z-index: 3; font-size: 11px; color: rgba(255,255,255,.28); }
+  .status { position: fixed; right: 90px; bottom: 16px; z-index: 3; font-size: 11px; color: rgba(255,255,255,.28); }
   .gear { position: fixed; right: 14px; bottom: 10px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; border: 0;
     background: rgba(255,255,255,.06); color: rgba(255,255,255,.45); font-size: 16px; cursor: pointer; transition: all .3s; }
   .gear:hover { background: rgba(255,255,255,.16); color: #fff; transform: rotate(60deg); }
@@ -323,6 +345,9 @@
   </main>
   <div class="status" id="status"></div>
   <button class="gear" data-settings title="Settings">⚙</button>
+  <button class="editbtn" id="editbtn" title="Rearrange cards">✥</button>
+  <div class="editbar"><span>Drag cards to move them</span>
+    <button class="reset" id="editreset">Reset</button><button class="done" id="editdone">Done</button></div>
 
 <script>
   const $ = id => document.getElementById(id);
@@ -709,6 +734,90 @@
   const WIDGET_EL = { clock: "clockbox", quote: "quote", weather: "weather", countdown: "cd", gmail: "gmail",
                       calendar: "cal", media: "np", todo: "todo", system: "sys" };
   let particlesOn = true;
+
+  // ---------- layout: which column each card is in, and in what order ----------
+  const CARD_EL = { weather: "weather", countdown: "cd", gmail: "gmail", calendar: "cal", media: "np", todo: "todo", system: "sys" };
+  const DEFAULT_LAYOUT = [["weather", "countdown"], ["gmail", "calendar"], ["media", "todo", "system"]];
+  const COLS = [...document.querySelectorAll(".grid > .col")];
+  let layoutKey = "", editing = false, layoutHoldUntil = 0;
+  function applyLayout(layout) {
+    const key = JSON.stringify(layout);
+    // never shuffle cards under the user's hand, or while a just-saved layout is on its way to the server
+    if (!layout || key === layoutKey || editing || Date.now() < layoutHoldUntil) return;
+    layoutKey = key;
+    layout.forEach((col, i) => col.forEach(k => { const el = $(CARD_EL[k]); if (el && COLS[i]) COLS[i].appendChild(el); }));
+  }
+  function readLayout() {
+    const byEl = Object.fromEntries(Object.entries(CARD_EL).map(([k, id]) => [id, k]));
+    return COLS.map(col => [...col.children].map(el => byEl[el.id]).filter(Boolean));
+  }
+  async function saveLayout(layout) {
+    layoutKey = JSON.stringify(layout);
+    layoutHoldUntil = Date.now() + 8000;
+    try {
+      await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" },
+        body: JSON.stringify({ layout }) });
+    } catch (e) {}
+  }
+  function setEditing(on) {
+    editing = on;
+    document.body.classList.toggle("editing", on);
+    applyLook();
+    if (!on) saveLayout(readLayout());
+  }
+  $("editbtn").addEventListener("click", () => setEditing(!editing));
+  $("editdone").addEventListener("click", () => setEditing(false));
+  $("editreset").addEventListener("click", () => {
+    layoutKey = ""; editing = false; applyLayout(DEFAULT_LAYOUT); editing = true; applyLook();
+  });
+  addEventListener("keydown", e => { if (e.key === "Escape" && editing) setEditing(false); });
+
+  // drag and drop (pointer events, so it also works with Lively's forwarded mouse)
+  let drag = null;
+  document.querySelector(".grid").addEventListener("pointerdown", e => {
+    if (!editing || e.button !== 0) return;
+    const card = e.target.closest(".card"); if (!card) return;
+    e.preventDefault();
+    const r = card.getBoundingClientRect();
+    drag = { card, startX: e.clientX, startY: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, moved: false };
+  });
+  addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+      drag.moved = true;
+      drag.ph = document.createElement("div");
+      drag.ph.className = "drop-ph";
+      drag.ph.style.height = drag.h + "px";
+      drag.card.after(drag.ph);
+      Object.assign(drag.card.style, { width: drag.w + "px", height: drag.h + "px" });
+      drag.card.classList.add("dragging");
+      document.body.appendChild(drag.card);
+    }
+    drag.card.style.left = (e.clientX - drag.dx) + "px";
+    drag.card.style.top = (e.clientY - drag.dy) + "px";
+    // which column is the pointer over (nearest by x), and where in it (by y)
+    let col = COLS[0], best = Infinity;
+    for (const c of COLS) {
+      const r = c.getBoundingClientRect(), d = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
+      if (d < best) { best = d; col = c; }
+    }
+    const others = [...col.children].filter(el => el !== drag.ph && el.offsetParent !== null);
+    const before = others.find(el => { const r = el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    if (before) col.insertBefore(drag.ph, before); else col.appendChild(drag.ph);
+  });
+  addEventListener("pointerup", () => {
+    if (!drag) return;
+    if (drag.moved) {
+      drag.ph.replaceWith(drag.card);
+      drag.card.classList.remove("dragging");
+      Object.assign(drag.card.style, { width: "", height: "", left: "", top: "" });
+      layoutKey = JSON.stringify(readLayout());
+      applyLook();
+    }
+    drag = null;
+  });
+
   function applyLook() {
     const W = S.widgets || {}, L = { ...LOOK, ...(S.look || {}) };
     for (const [k, id] of Object.entries(WIDGET_EL)) $(id).classList.toggle("off", W[k] === false);
@@ -717,7 +826,7 @@
     document.querySelectorAll(".grid > .col").forEach(col => {
       const visible = [...col.children].some(c => !c.hidden && !c.classList.contains("off"));
       col.classList.toggle("off", !visible);
-      if (visible) cols++;
+      if (visible || editing) cols++;
     });
     const grid = document.querySelector(".grid");
     grid.style.gridTemplateColumns = `repeat(${Math.max(cols, 1)}, minmax(0, 1fr))`;
@@ -741,6 +850,7 @@
         window.pageVersion = S.page_version;
       }
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem();
+      applyLayout(S.layout);
       applyLook();
       $("status").textContent = S.updated ? "updated " + S.updated.slice(11, 16) : "";
       $("status").classList.remove("off");

@@ -74,6 +74,16 @@
   .tile.on { border-color: rgba(139,123,255,.5); background: rgba(139,123,255,.1); }
   .tile.on .sw { background: var(--accent); }
   .tile.on .sw::after { transform: translateX(14px); }
+  .layout { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .lcol { background: rgba(0,0,0,.25); border: 1px dashed var(--edge); border-radius: 14px; padding: 8px; min-height: 70px;
+    display: flex; flex-direction: column; gap: 6px; }
+  .lcol .h { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; padding: 2px 4px; }
+  .lcard { display: flex; align-items: center; gap: 4px; padding: 7px 8px; border-radius: 10px; background: rgba(255,255,255,.07); font-size: 13px; }
+  .lcard.dim { opacity: .45; }
+  .lcard span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lcard button { padding: 2px 6px; font-size: 12px; border-radius: 6px; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 400; }
+  .lcard button:hover { background: var(--accent); color: #fff; }
+  .lcard button:disabled { visibility: hidden; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); opacity: 0; background: #1d1f2a;
     border: 1px solid var(--edge); padding: 10px 18px; border-radius: 12px; transition: all .3s; font-size: 14px; pointer-events: none; }
@@ -116,6 +126,9 @@
     </div>
     <label>Effects</label>
     <div class="tiles" id="effects"></div>
+    <div style="display:flex;align-items:end;gap:10px"><label style="flex:1">Arrange cards: drag them on the wallpaper with the ✥ button (bottom right), or use the arrows here</label>
+      <button class="ghost small" id="layoutreset" style="margin-bottom:6px">Reset</button></div>
+    <div class="layout" id="layout"></div>
   </section>
 
   <!-- weather -->
@@ -236,8 +249,23 @@
   const EFFECTS = [["aurora", "🌌 Moving colours"], ["particles", "✨ Floating stars"], ["seconds", "⏱️ Show seconds"]];
   const tile = (k, label, on, kind) => `<div class="tile ${on ? "on" : ""}" data-${kind}="${k}">${label}<span class="sw"></span></div>`;
 
+  const CARD_NAMES = { weather: "☀️ Weather", countdown: "⏳ Countdowns", gmail: "✉️ Gmail", calendar: "📅 Calendar",
+    media: "🎵 Now playing", todo: "✓ To-do list", system: "⚡ Battery & system" };
+  function renderLayout() {
+    const L = S.layout, wd = S.widgets || {};
+    $("layout").innerHTML = L.map((col, ci) => `<div class="lcol"><div class="h">${["Left", "Middle", "Right"][ci]}</div>` +
+      col.map((k, i) => `<div class="lcard ${wd[k] === false ? "dim" : ""}" title="${wd[k] === false ? "Hidden (switch it on above)" : ""}">
+        <span>${CARD_NAMES[k]}</span>
+        <button data-mv="${ci},${i},up" ${i === 0 ? "disabled" : ""} title="Up">↑</button>
+        <button data-mv="${ci},${i},down" ${i === col.length - 1 ? "disabled" : ""} title="Down">↓</button>
+        <button data-mv="${ci},${i},left" ${ci === 0 ? "disabled" : ""} title="Left column">←</button>
+        <button data-mv="${ci},${i},right" ${ci === 2 ? "disabled" : ""} title="Right column">→</button>
+      </div>`).join("") + `</div>`).join("");
+  }
+
   function render() {
     const wd = S.widgets || {}, lk = S.look || {};
+    renderLayout();
     $("widgets").innerHTML = WIDGETS.map(([k, l]) => tile(k, l, wd[k] !== false, "w")).join("");
     $("effects").innerHTML = EFFECTS.map(([k, l]) => tile(k, l, k === "seconds" ? !!lk[k] : lk[k] !== false, "e")).join("");
     $("theme").value = lk.theme || "auto";
@@ -299,6 +327,20 @@
   });
   for (const [id, key] of [["theme", "theme"], ["clockfmt", "clock"], ["size", "size"]])
     $(id).addEventListener("change", () => save({ look: { [key]: $(id).value } }));
+
+  // ---- layout
+  $("layout").addEventListener("click", e => {
+    const b = e.target.closest("[data-mv]"); if (!b) return;
+    const [ci, i, dir] = b.dataset.mv.split(","), c = +ci, n = +i;
+    const L = S.layout.map(col => [...col]);
+    const [k] = L[c].splice(n, 1);
+    if (dir === "up") L[c].splice(n - 1, 0, k);
+    else if (dir === "down") L[c].splice(n + 1, 0, k);
+    else L[c + (dir === "left" ? -1 : 1)].push(k);
+    S.layout = L; renderLayout();
+    save({ layout: L });
+  });
+  $("layoutreset").addEventListener("click", () => save({ layout: null }));
 
   // ---- you
   let nameT;

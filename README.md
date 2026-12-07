@@ -47,7 +47,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 |---|---|
 | **Gmail** | Create a Google **app password** (the page links straight to it), paste it in and click Connect. Needs 2-Step Verification and IMAP turned on; the page links to both. |
 | **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
-| **Weather** | Type your town and pick it from the list. °C or °F. |
+| **Weather** | Type your town and pick it from the list. °C or °F. Show the next hours, the next 5 days, or both. |
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
 | **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
 | **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. |

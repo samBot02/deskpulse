@@ -145,6 +145,8 @@
         <div class="seg" id="units"><button data-u="celsius">°C</button><button data-u="fahrenheit">°F</button></div></div>
     </div>
     <div class="results" id="cityresults"></div>
+    <label>Forecast on the wallpaper</label>
+    <div class="seg" id="fcast"><button data-f="hours">Next hours</button><button data-f="days">Next 5 days</button><button data-f="both">Both</button></div>
   </section>
 
   <!-- gmail -->
@@ -291,6 +293,7 @@
     const w = S.weather || {};
     if (document.activeElement !== $("city")) $("city").value = w.city || "";
     document.querySelectorAll("#units button").forEach(b => b.classList.toggle("on", (w.units || "celsius") === b.dataset.u));
+    document.querySelectorAll("#fcast button").forEach(b => b.classList.toggle("on", (lk.forecast || "both") === b.dataset.f));
     if (!w.city) pill("wxpill", "Not set");
     else if (S.errors.weather) pill("wxpill", "Problem", "bad");
     else pill("wxpill", w.place || w.city.split(",")[0], "ok");
@@ -383,6 +386,10 @@
   $("units").addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
     save({ weather: { ...S.weather, units: b.dataset.u } });
+  });
+  $("fcast").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    save({ look: { forecast: b.dataset.f } });
   });
 
   // ---- gmail

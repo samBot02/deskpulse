@@ -13,7 +13,7 @@ AppVersion={#AppVersion}
 AppPublisher=DeskPulse
 AppPublisherURL=https://github.com/samBot02/deskpulse
 AppSupportURL=https://github.com/samBot02/deskpulse/issues
-AppUpdatesURL=https://github.com/samBot02/deskpulse/releases
+AppUpdatesURL=https://github.com/samBot02/deskpulse-phone/releases
 ; per-user install: no admin prompt, same folder the old script installer used
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\DeskPulse

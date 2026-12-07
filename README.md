@@ -36,6 +36,8 @@ The installer:
 
 To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too.
 
+The phone edition's update check looks for releases of the phone edition only, never plain DeskPulse: installing plain DeskPulse over it removes the phone features. While this repository is private, GitHub doesn't show its releases to the app, so no update notice appears.
+
 <details>
 <summary>Install from the source code instead</summary>
 

@@ -72,7 +72,8 @@ DEFAULT_CONFIG = {
     "widgets": {"clock": True, "quote": True, "weather": True, "countdown": True, "gmail": True,
                 "calendar": True, "media": True, "todo": True, "system": True},
     # how it looks
-    "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal"},
+    "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal",
+             "forecast": "both"},
 }
 WIDGET_KEYS = tuple(DEFAULT_CONFIG["widgets"])
 # the movable cards, and the default order: one list per column, top to bottom
@@ -99,7 +100,8 @@ def clean_layout(layout):
             cols[home].append(k)
     return cols
 LOOK_CHOICES = {"theme": ("auto", "night", "dawn", "day", "dusk"), "clock": ("auto", "12", "24"),
-                "size": ("compact", "normal", "large")}
+                "size": ("compact", "normal", "large"),
+                "forecast": ("both", "hours", "days")}  # weather card: next hours, next 5 days, or both
 
 state = {
     "gmail": None, "gmail_preview": [], "weather": None, "events": [],
@@ -527,7 +529,7 @@ def poll_weather(cfg):
         unit = "fahrenheit" if str(w.get("units", "")).lower().startswith("f") else "celsius"
         d = http_json(
             "https://api.open-meteo.com/v1/forecast?"
-            f"latitude={lat}&longitude={lon}&timezone=auto&forecast_days=2&temperature_unit={unit}"
+            f"latitude={lat}&longitude={lon}&timezone=auto&forecast_days=6&temperature_unit={unit}"
             "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m"
             "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset"
             "&hourly=temperature_2m,weather_code,precipitation_probability"
@@ -538,6 +540,12 @@ def poll_weather(cfg):
         hours = [{"time": hourly["time"][i][11:16], "temp": round(hourly["temperature_2m"][i]),
                   "code": hourly["weather_code"][i], "rain": hourly["precipitation_probability"][i]}
                  for i in range(start + 1, min(start + 16, len(hourly["time"])), 3)]
+        # the next 5 days (index 0 is today, already shown as H/L above)
+        days = [{"date": daily["time"][i], "code": daily["weather_code"][i], "text": WMO.get(daily["weather_code"][i], ""),
+                 "high": round(daily["temperature_2m_max"][i]), "low": round(daily["temperature_2m_min"][i]),
+                 "rain": daily["precipitation_probability_max"][i]}
+                for i in range(1, len(daily["time"]))
+                if daily["temperature_2m_max"][i] is not None and daily["temperature_2m_min"][i] is not None][:5]
         set_state(weather={
             "place": place, "unit": "°F" if unit == "fahrenheit" else "°C",
             "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
@@ -546,7 +554,7 @@ def poll_weather(cfg):
             "high": round(daily["temperature_2m_max"][0]), "low": round(daily["temperature_2m_min"][0]),
             "rain": daily["precipitation_probability_max"][0],
             "sunrise": daily["sunrise"][0][11:16], "sunset": daily["sunset"][0][11:16],
-            "hours": hours,
+            "hours": hours, "days": days,
         })
         set_error("weather", None)
     except Exception as e:

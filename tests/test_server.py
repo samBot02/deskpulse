@@ -111,6 +111,13 @@ class SettingsTests(TempDataDir):
         self.assertEqual(look["theme"], "auto")
         self.assertEqual(look["size"], "large")
 
+    def test_forecast_choice(self):
+        self.assertEqual(server.load_config()["look"]["forecast"], "both")
+        server.save_settings({"look": {"forecast": "days"}})
+        self.assertEqual(server.load_config()["look"]["forecast"], "days")
+        server.save_settings({"look": {"forecast": "weekly"}})
+        self.assertEqual(server.load_config()["look"]["forecast"], "days")
+
     def test_check_updates_setting(self):
         server.save_settings({"check_updates": 0})
         self.assertIs(server.load_config()["check_updates"], False)
@@ -279,6 +286,38 @@ class UpdateCheckTests(unittest.TestCase):
             server.poll_updates({"check_updates": False})
         h.assert_not_called()
         self.assertIsNone(server.state["update"])
+
+
+class WeatherTests(unittest.TestCase):
+    """The weather card's data, from a canned Open-Meteo answer."""
+
+    def forecast(self):
+        days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]
+        hours = [f"2026-12-07T{h:02d}:00" for h in range(24)] + [f"2026-12-08T{h:02d}:00" for h in range(24)]
+        return {
+            "current": {"time": "2026-12-07T10:15", "temperature_2m": 7.4, "apparent_temperature": 4.2,
+                        "weather_code": 3, "is_day": 1, "wind_speed_10m": 14.2},
+            "daily": {"time": days, "temperature_2m_max": [9.2, 10.6, 8, None, 2.4, 11.5],
+                      "temperature_2m_min": [3.1, 2.2, 4.4, 1, -3.4, 6], "weather_code": [3, 0, 61, 3, 71, 95],
+                      "precipitation_probability_max": [40, 0, 80, 20, None, 90],
+                      "sunrise": [d + "T07:52" for d in days], "sunset": [d + "T15:53" for d in days]},
+            "hourly": {"time": hours, "temperature_2m": [5.0] * 48, "weather_code": [3] * 48,
+                       "precipitation_probability": [10] * 48},
+        }
+
+    def test_five_day_forecast(self):
+        cfg = {"weather": {"latitude": 51.5, "longitude": -0.1, "place": "London", "units": "celsius"}}
+        with mock.patch.dict(server.state, {"weather": None, "errors": {}}), \
+                mock.patch.object(server, "http_json", return_value=self.forecast()) as h:
+            server.poll_weather(cfg)
+            w = server.state["weather"]
+        self.assertIn("forecast_days=6", h.call_args[0][0])
+        self.assertEqual((w["temp"], w["high"], w["low"]), (7, 9, 3))
+        self.assertEqual(len(w["hours"]), 5)
+        # today is left out (it's the H/L above), and a day with missing temperatures is skipped
+        self.assertEqual([d["date"] for d in w["days"]], ["2026-12-08", "2026-12-09", "2026-12-11", "2026-12-12"])
+        self.assertEqual(w["days"][0], {"date": "2026-12-08", "code": 0, "text": "Clear", "high": 11, "low": 2, "rain": 0})
+        self.assertIsNone(w["days"][2]["rain"])
 
 
 class HttpSecurityTests(TempDataDir):

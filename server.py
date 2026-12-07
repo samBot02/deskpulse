@@ -41,7 +41,9 @@ import credstore
 
 APP_NAME = "DeskPulse"
 VERSION = "1.0.0"
-HERE = os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, "frozen", False)  # running as DeskPulse.exe (built with PyInstaller)
+# where web/ lives: inside the PyInstaller bundle, or next to this file when run from source
+HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA") or HERE, APP_NAME)
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 NOTES_PATH = os.path.join(DATA_DIR, "notes.txt")
@@ -701,7 +703,27 @@ def poke(*names):
             wake[n].set()
 
 
+def self_test():
+    """DeskPulse.exe --self-test: exit 0 if the bundled pieces load (used by the release build)."""
+    import icalendar  # noqa: F401
+    import recurring_ical_events  # noqa: F401
+    assert os.path.exists(os.path.join(WEB_DIR, "index.html")), "web/index.html missing"
+    assert os.path.exists(os.path.join(WEB_DIR, "settings.html")), "web/settings.html missing"
+    if sys.platform == "win32":
+        assert MediaManager is not None, "media controls (winrt) missing"
+    return 0
+
+
 def main():
+    if "--self-test" in sys.argv:
+        try:
+            sys.exit(self_test())
+        except Exception:  # no console in the exe: leave the reason in a file for the build to show
+            import tempfile
+            import traceback
+            with open(os.path.join(tempfile.gettempdir(), "deskpulse-selftest.txt"), "w", encoding="utf-8") as f:
+                traceback.print_exc(file=f)
+            sys.exit(1)
     first_run = init_data()
     cfg = load_config()
     port = int(cfg["port"])

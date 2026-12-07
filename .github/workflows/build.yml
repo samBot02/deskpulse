@@ -1,0 +1,79 @@
+name: build installer
+# Builds DeskPulse-Setup.exe (PyInstaller + Inno Setup) and checks that it starts.
+# Every PR gets the installer as a downloadable artifact. Pushing a tag like v1.2.0
+# (matching VERSION in server.py) also publishes it as a GitHub release.
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Read version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path server.py -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value
+          "VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag $env:GITHUB_REF_NAME doesn't match VERSION $v in server.py" }
+
+      - name: Build DeskPulse.exe
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name DeskPulse
+          --add-data "web;web"
+          --collect-all icalendar --collect-all recurring_ical_events --collect-all x_wr_timezone
+          --collect-data tzdata --collect-submodules winrt
+          server.py
+
+      - name: Self-test the exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\DeskPulse\DeskPulse.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\deskpulse-selftest.txt" -ErrorAction SilentlyContinue; throw "self-test failed ($($p.ExitCode))" }
+
+      - name: Start it and check it answers
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\DeskPulse\DeskPulse.exe -PassThru
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-WebRequest http://127.0.0.1:8765/api/state -UseBasicParsing -TimeoutSec 2; if ($r.Content -match 'page_version') { $ok = $true; break } } catch {}
+          }
+          $s = Invoke-WebRequest http://127.0.0.1:8765/settings -UseBasicParsing -TimeoutSec 5
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok -or $s.StatusCode -ne 200) { throw "DeskPulse.exe didn't start" }
+          "DeskPulse.exe started and answered"
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" packaging\deskpulse.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskPulse-Setup-${{ env.VERSION }}
+          path: dist/DeskPulse-Setup.exe
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/DeskPulse-Setup.exe --title "DeskPulse ${{ env.VERSION }}" --generate-notes

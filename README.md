@@ -1,0 +1,79 @@
+# DeskPulse ✦
+
+**A live wallpaper for Windows that shows what matters at a glance:** unread Gmail, your next Google Calendar events, weather, what's playing, your to-do list, countdowns and battery, all on an animated background that shifts colour through the day.
+
+It's interactive, too. From the desktop you can:
+
+- ✓ mark emails as read, or ↗ open them in Gmail
+- ⏳ turn any calendar event into a countdown with one click, or ↗ open it in Google Calendar
+- tick off, add and remove to-dos
+
+Everything runs on your own PC. No accounts, no cloud, no tracking.
+
+---
+
+## Install
+
+**Needs:** Windows 10 or 11 and an internet connection for setup.
+
+1. Click **Code → Download ZIP** at the top of this page and unzip it anywhere (or `git clone` it).
+2. Double-click **`install.bat`**.
+3. The settings page opens in your browser. Connect Gmail and Google Calendar and pick your city.
+
+The installer handles the rest:
+
+- installs **Python 3.12** if you don't have it (via winget)
+- installs the few Python packages DeskPulse needs
+- copies DeskPulse to `%LOCALAPPDATA%\Programs\DeskPulse`
+- adds **DeskPulse** to the Start menu and to Windows startup
+- installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
+
+You can delete the unzipped folder afterwards.
+
+## Set up
+
+Open settings any time from the **⚙ gear** at the bottom right of the wallpaper, or search **DeskPulse** in the Start menu.
+
+| Card | What you do in settings |
+|---|---|
+| **Gmail** | Create a Google **app password** (the page links straight to it), paste it in and click Connect. Needs 2-Step Verification and IMAP turned on; the page links to both. |
+| **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
+| **Weather** | Type your town and pick it from the list. °C or °F. |
+| **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
+| **Now playing, system stats** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. |
+
+## Privacy and security
+
+- **Your Gmail app password** is stored in **Windows Credential Manager**, which encrypts it with your Windows account. It's never written to a file. DeskPulse only reads mail headers (sender and subject), and it marks an email as read only when you click ✓.
+- **Your settings and to-do list** are kept in `%APPDATA%\DeskPulse`, never in the app folder.
+- **Only your own PC can use the app:** it listens on `127.0.0.1` only, refuses requests from other websites, and checks the `Host` header so a malicious site can't use DNS tricks to read your data.
+- **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed) and [Open-Meteo](https://open-meteo.com) for the weather in your chosen city.
+- An app password can be revoked any time at <https://myaccount.google.com/apppasswords>. A calendar's secret address can be reset in Google Calendar.
+
+## Uninstall
+
+Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks whether to also delete your settings and saved Gmail password. Lively Wallpaper stays installed; remove it from Windows **Settings → Apps** if you don't need it.
+
+## Troubleshooting
+
+- **The wallpaper says "Waiting for DeskPulse to start…"**: open **DeskPulse** from the Start menu.
+- **Gmail says the login was refused:** make sure you used an *app password*, not your normal password, and that IMAP is on.
+- **The calendar shows nothing:** check you copied the *secret* address (it contains `private-`), not the public one. Also try a longer "Look ahead" in settings.
+- **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
+
+## For developers
+
+```
+server.py        local backend (standard library + icalendar, recurring-ical-events, winrt) on 127.0.0.1:8765
+credstore.py     Windows Credential Manager wrapper (ctypes)
+web/index.html   the wallpaper
+web/settings.html the settings page
+lively/          tiny Lively Wallpaper project that loads the wallpaper from the backend
+install.ps1      installer, uninstall.ps1 uninstaller
+```
+
+Run from source with `start.bat` (or `pythonw server.py --open-settings`) after `pip install -r requirements.txt`. The wallpaper page reloads itself when `web/index.html` changes.
+
+## License
+
+MIT

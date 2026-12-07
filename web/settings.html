@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DeskPulse settings</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #07080d; --panel: rgba(255,255,255,.045); --edge: rgba(255,255,255,.1);
+    --text: #f3f4f8; --muted: rgba(243,244,248,.6); --faint: rgba(243,244,248,.35);
+    --accent: #8b7bff; --ok: #34d399; --bad: #f87171; --gmail: #ea4335; --cal: #4c8dff; --cd: #f472b6; --wx: #ffb547;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; filter: blur(80px); opacity: .5;
+    background: radial-gradient(40vw 40vw at 10% 0%, #3b2bff, transparent 60%), radial-gradient(40vw 40vw at 100% 30%, #c2187a, transparent 60%),
+                radial-gradient(40vw 40vw at 40% 100%, #00a38c, transparent 60%); }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 80px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+  .logo { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; font-size: 22px;
+    background: linear-gradient(135deg, #8b7bff, #f472b6); box-shadow: 0 8px 30px rgba(139,123,255,.4); }
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -.01em; }
+  .lead { color: var(--muted); margin-bottom: 28px; }
+  section { background: var(--panel); border: 1px solid var(--edge); border-radius: 20px; padding: 22px 24px; margin-bottom: 18px;
+    backdrop-filter: blur(20px); }
+  h2 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+  h2 .ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; }
+  .desc { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+  .pill { margin-left: auto; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; background: rgba(255,255,255,.08); color: var(--muted); }
+  .pill.ok { background: rgba(52,211,153,.15); color: var(--ok); }
+  .pill.bad { background: rgba(248,113,113,.15); color: var(--bad); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 5px; }
+  input, select { width: 100%; background: rgba(0,0,0,.35); border: 1px solid var(--edge); border-radius: 11px; color: var(--text);
+    font: inherit; padding: 10px 12px; outline: none; transition: border-color .2s; }
+  input:focus, select:focus { border-color: var(--accent); }
+  select option { background: #15161d; }
+  .row { display: flex; gap: 10px; align-items: flex-end; }
+  .row > * { flex: 1; }
+  .row > .shrink { flex: none; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 11px; padding: 10px 16px; cursor: pointer; color: #fff;
+    background: var(--accent); transition: filter .2s, opacity .2s; white-space: nowrap; }
+  button:hover { filter: brightness(1.12); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: rgba(255,255,255,.08); color: var(--text); }
+  button.danger { background: rgba(248,113,113,.15); color: var(--bad); }
+  button.small { padding: 6px 11px; font-size: 13px; border-radius: 9px; }
+  ol.steps { margin: 4px 0 6px 20px; color: var(--muted); font-size: 14px; }
+  ol.steps li { margin: 4px 0; }
+  ol.steps b { color: var(--text); font-weight: 600; }
+  a { color: #a99cff; }
+  .msg { margin-top: 10px; font-size: 14px; min-height: 1px; }
+  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+  .list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
+  .item .grow { flex: 1; min-width: 0; }
+  .item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .s { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .results { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .results button { text-align: left; font-weight: 400; background: rgba(255,255,255,.05); color: var(--text); }
+  .results button:hover { background: rgba(255,255,255,.1); }
+  .seg { display: inline-flex; background: rgba(0,0,0,.35); border: 1px solid var(--edge); border-radius: 11px; padding: 3px; }
+  .seg button { background: none; color: var(--muted); padding: 6px 14px; border-radius: 8px; font-weight: 500; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); opacity: 0; background: #1d1f2a;
+    border: 1px solid var(--edge); padding: 10px 18px; border-radius: 12px; transition: all .3s; font-size: 14px; pointer-events: none; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  footer { color: var(--faint); font-size: 13px; text-align: center; margin-top: 26px; line-height: 1.8; }
+  footer code { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header><div class="logo">✦</div><h1>DeskPulse settings</h1></header>
+  <p class="lead">Connect your accounts and pick what shows on your wallpaper. Changes appear on the wallpaper within a few seconds.</p>
+
+  <!-- you -->
+  <section>
+    <h2><span class="ic" style="background:#8b7bff">👋</span>You</h2>
+    <label for="name">Your name (for the greeting)</label>
+    <input id="name" placeholder="e.g. Sam" maxlength="40">
+  </section>
+
+  <!-- weather -->
+  <section>
+    <h2><span class="ic" style="background:var(--wx)">☀️</span>Weather <span class="pill" id="wxpill"></span></h2>
+    <p class="desc">Free forecast from Open-Meteo. No account needed.</p>
+    <div class="row">
+      <div><label for="city">Your town or city</label><input id="city" placeholder="Start typing, e.g. London" autocomplete="off"></div>
+      <div class="shrink"><label>Units</label>
+        <div class="seg" id="units"><button data-u="celsius">°C</button><button data-u="fahrenheit">°F</button></div></div>
+    </div>
+    <div class="results" id="cityresults"></div>
+  </section>
+
+  <!-- gmail -->
+  <section>
+    <h2><span class="ic" style="background:var(--gmail)">✉️</span>Gmail <span class="pill" id="gpill"></span></h2>
+    <p class="desc">Shows your unread count and latest emails. You can mark emails as read or open them from the wallpaper.</p>
+
+    <div id="gconnected" class="hidden">
+      <div class="item"><div class="grow"><div class="t" id="gaddr"></div><div class="s">Connected. The app password is stored in Windows Credential Manager, not in a file.</div></div>
+        <button class="danger small" id="gdisconnect">Disconnect</button></div>
+    </div>
+
+    <div id="gform">
+      <ol class="steps">
+        <li>Turn on <b>2-Step Verification</b> for your Google account: <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank">open</a></li>
+        <li>Create an <b>app password</b> (name it "DeskPulse") and copy the 16 letters: <a href="https://myaccount.google.com/apppasswords" target="_blank">open</a></li>
+        <li>Check <b>IMAP</b> is on in Gmail → Settings → Forwarding and POP/IMAP: <a href="https://mail.google.com/mail/u/0/#settings/fwdandpop" target="_blank">open</a></li>
+        <li>Paste it below and click <b>Connect</b>.</li>
+      </ol>
+      <div class="row">
+        <div><label for="gemail">Gmail address</label><input id="gemail" type="email" placeholder="you@gmail.com" autocomplete="off"></div>
+        <div><label for="gpass">App password</label><input id="gpass" type="password" placeholder="xxxx xxxx xxxx xxxx" autocomplete="off"></div>
+        <div class="shrink"><button id="gconnect">Connect</button></div>
+      </div>
+    </div>
+    <div class="msg" id="gmsg"></div>
+
+    <details>
+      <summary>Gmail options</summary>
+      <div class="row">
+        <div><label for="gquery">Which emails count</label>
+          <select id="gquery">
+            <option value="in:inbox is:unread category:primary">Unread in Primary tab only</option>
+            <option value="in:inbox is:unread">All unread in inbox</option>
+            <option value="is:unread is:important">Unread and important</option>
+          </select></div>
+        <div><label for="gprev">Emails to preview</label>
+          <select id="gprev"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
+      </div>
+    </details>
+  </section>
+
+  <!-- calendar -->
+  <section>
+    <h2><span class="ic" style="background:var(--cal)">📅</span>Google Calendar <span class="pill" id="cpill"></span></h2>
+    <p class="desc">Shows your next events. One click on the wallpaper turns an event into a countdown.</p>
+    <ol class="steps">
+      <li>Open Google Calendar settings: <a href="https://calendar.google.com/calendar/r/settings" target="_blank">open</a></li>
+      <li>On the left, under <b>Settings for my calendars</b>, click your calendar, then <b>Integrate calendar</b>.</li>
+      <li>Copy the <b>Secret address in iCal format</b> (it contains <code>private-</code>), not the public one.</li>
+      <li>Paste it below and click <b>Add</b>. Repeat for other calendars.</li>
+    </ol>
+    <div class="row">
+      <div><label for="calurl">Secret iCal address</label><input id="calurl" placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics" autocomplete="off"></div>
+      <div class="shrink"><button id="caladd">Add</button></div>
+    </div>
+    <div class="msg" id="cmsg"></div>
+    <div class="list" id="callist"></div>
+    <label for="days">Look ahead</label>
+    <select id="days"><option value="7">1 week</option><option value="14">2 weeks</option><option value="30">1 month</option><option value="60">2 months</option><option value="90">3 months</option></select>
+  </section>
+
+  <!-- countdowns -->
+  <section>
+    <h2><span class="ic" style="background:var(--cd)">⏳</span>Countdowns</h2>
+    <p class="desc">Days (or hours) until things you care about. Tip: hover an event on the wallpaper and click ⏳.</p>
+    <div class="row">
+      <div><label for="cdlabel">What</label><input id="cdlabel" placeholder="e.g. Exams" maxlength="80"></div>
+      <div class="shrink"><label for="cddate">Date</label><input id="cddate" type="date"></div>
+      <div class="shrink"><label for="cdtime">Time (optional)</label><input id="cdtime" type="time"></div>
+      <div class="shrink"><button id="cdadd">Add</button></div>
+    </div>
+    <div class="msg" id="cdmsg"></div>
+    <div class="list" id="cdlist"></div>
+  </section>
+
+  <footer>
+    <span id="ver"></span> · <a href="/" target="_blank">Preview the wallpaper</a><br>
+    Your settings and to-do list are saved in <code id="datadir"></code><br>
+    Everything runs on this PC. Gmail and Google Calendar data go straight from Google to your PC.
+  </footer>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  let S = null;
+
+  async function api(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" }, body: JSON.stringify(body || {}) });
+    const j = await r.json().catch(() => ({ ok: false, error: "No response from DeskPulse" }));
+    if (!j.ok) throw new Error(j.error || "Something went wrong");
+    return j;
+  }
+  function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 1800); }
+  function msg(id, text, ok) { const el = $(id); el.textContent = text || ""; el.className = "msg " + (text ? (ok ? "ok" : "bad") : ""); }
+  async function save(part) {
+    try { const j = await api("/api/settings", part); S = j.settings; render(); toast("Saved ✓"); }
+    catch (e) { toast("⚠ " + e.message); }
+  }
+  function pill(id, text, cls) { const p = $(id); p.textContent = text; p.className = "pill " + (cls || ""); }
+
+  function render() {
+    $("ver").textContent = `${S.app} ${S.version}`;
+    $("datadir").textContent = S.data_dir;
+    if (document.activeElement !== $("name")) $("name").value = S.name || "";
+
+    // weather
+    const w = S.weather || {};
+    if (document.activeElement !== $("city")) $("city").value = w.city || "";
+    document.querySelectorAll("#units button").forEach(b => b.classList.toggle("on", (w.units || "celsius") === b.dataset.u));
+    if (!w.city) pill("wxpill", "Not set");
+    else if (S.errors.weather) pill("wxpill", "Problem", "bad");
+    else pill("wxpill", w.place || w.city.split(",")[0], "ok");
+
+    // gmail
+    const g = S.gmail;
+    $("gconnected").classList.toggle("hidden", !g.connected);
+    $("gform").classList.toggle("hidden", g.connected);
+    $("gaddr").textContent = g.address;
+    if (!$("gemail").value) $("gemail").value = g.address || "";
+    $("gquery").value = g.query || "in:inbox is:unread category:primary";
+    $("gprev").value = String(g.previews ?? 3);
+    if (!g.connected) pill("gpill", "Not connected");
+    else if (S.errors.gmail) { pill("gpill", "Problem", "bad"); msg("gmsg", S.errors.gmail, false); }
+    else pill("gpill", "Connected", "ok");
+
+    // calendar
+    const c = S.calendar;
+    $("days").value = String(c.days_ahead || 30);
+    $("callist").innerHTML = c.ical_urls.map((u, i) => {
+      const short = u.replace(/^https:\/\/calendar\.google\.com\/calendar\/ical\//, "").replace(/\/private-[^/]+/, "/private-••••");
+      return `<div class="item"><div class="grow"><div class="t">Calendar ${i + 1}</div><div class="s">${esc(decodeURIComponent(short))}</div></div>
+        <button class="danger small" data-rmcal="${i}">Remove</button></div>`;
+    }).join("");
+    if (!c.ical_urls.length) pill("cpill", "Not connected");
+    else if (S.errors.calendar) pill("cpill", "Problem", "bad");
+    else pill("cpill", c.ical_urls.length === 1 ? "Connected" : `${c.ical_urls.length} calendars`, "ok");
+
+    // countdowns
+    $("cdlist").innerHTML = (S.countdowns || []).map((d, i) =>
+      `<div class="item"><div class="grow"><div class="t">${esc(d.label)}</div><div class="s">${esc(new Date(d.date + "T" + (d.time || "00:00")).toLocaleDateString([], { weekday: "short", day: "numeric", month: "long", year: "numeric" }))}${d.time ? " · " + esc(d.time) : ""}</div></div>
+        <button class="danger small" data-rmcd="${i}">Remove</button></div>`).join("") ||
+      `<div class="s" style="color:var(--faint);font-size:14px">No countdowns yet.</div>`;
+  }
+
+  // ---- you
+  let nameT;
+  $("name").addEventListener("input", () => { clearTimeout(nameT); nameT = setTimeout(() => save({ name: $("name").value }), 700); });
+
+  // ---- weather
+  let cityT;
+  $("city").addEventListener("input", () => {
+    clearTimeout(cityT);
+    const q = $("city").value.trim();
+    if (q.length < 2) { $("cityresults").innerHTML = ""; return; }
+    cityT = setTimeout(async () => {
+      const r = await fetch("/api/geocode?q=" + encodeURIComponent(q)).then(r => r.json()).catch(() => ({ results: [] }));
+      $("cityresults").innerHTML = (r.results || []).map((x, i) =>
+        `<button data-i="${i}">📍 ${esc(x.name)}<span style="color:var(--muted)">${x.admin ? ", " + esc(x.admin) : ""}, ${esc(x.country)}</span></button>`).join("")
+        || `<div class="s" style="color:var(--faint);font-size:14px">No places found.</div>`;
+      $("cityresults").onclick = e => {
+        const b = e.target.closest("button[data-i]"); if (!b) return;
+        const x = r.results[+b.dataset.i];
+        $("cityresults").innerHTML = "";
+        save({ weather: { city: [x.name, x.admin, x.country].filter(Boolean).join(", "), place: x.name,
+          latitude: x.latitude, longitude: x.longitude, units: S.weather.units || "celsius" } });
+      };
+    }, 350);
+  });
+  $("units").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    save({ weather: { ...S.weather, units: b.dataset.u } });
+  });
+
+  // ---- gmail
+  $("gconnect").addEventListener("click", async () => {
+    const btn = $("gconnect"); btn.disabled = true; btn.textContent = "Checking…"; msg("gmsg", "");
+    try {
+      const j = await api("/api/gmail-login", { address: $("gemail").value, password: $("gpass").value });
+      $("gpass").value = ""; S = j.settings; render(); msg("gmsg", "Connected! Your emails will appear on the wallpaper in a few seconds.", true);
+    } catch (e) { msg("gmsg", e.message, false); }
+    btn.disabled = false; btn.textContent = "Connect";
+  });
+  $("gpass").addEventListener("keydown", e => { if (e.key === "Enter") $("gconnect").click(); });
+  $("gdisconnect").addEventListener("click", async () => {
+    if (!confirm("Disconnect Gmail? The saved app password will be deleted from this PC.")) return;
+    try { const j = await api("/api/gmail-logout"); S = j.settings; render(); msg("gmsg", "Disconnected.", true); } catch (e) { msg("gmsg", e.message, false); }
+  });
+  $("gquery").addEventListener("change", () => save({ gmail: { query: $("gquery").value } }));
+  $("gprev").addEventListener("change", () => save({ gmail: { previews: +$("gprev").value } }));
+
+  // ---- calendar
+  $("caladd").addEventListener("click", async () => {
+    const url = $("calurl").value.trim(); if (!url) return;
+    const btn = $("caladd"); btn.disabled = true; btn.textContent = "Checking…"; msg("cmsg", "");
+    try {
+      const t = await api("/api/calendar-test", { url });
+      if (S.calendar.ical_urls.includes(url)) throw new Error("That calendar is already added.");
+      await save({ calendar: { ...S.calendar, ical_urls: [...S.calendar.ical_urls, url] } });
+      $("calurl").value = "";
+      msg("cmsg", `Added "${t.name}" (${t.events} events).`, true);
+    } catch (e) { msg("cmsg", e.message, false); }
+    btn.disabled = false; btn.textContent = "Add";
+  });
+  $("calurl").addEventListener("keydown", e => { if (e.key === "Enter") $("caladd").click(); });
+  $("callist").addEventListener("click", e => {
+    const b = e.target.closest("[data-rmcal]"); if (!b) return;
+    const urls = S.calendar.ical_urls.filter((_, i) => i !== +b.dataset.rmcal);
+    save({ calendar: { ...S.calendar, ical_urls: urls } });
+  });
+  $("days").addEventListener("change", () => save({ calendar: { ...S.calendar, days_ahead: +$("days").value } }));
+
+  // ---- countdowns
+  $("cdadd").addEventListener("click", () => {
+    const label = $("cdlabel").value.trim(), date = $("cddate").value, time = $("cdtime").value;
+    if (!label || !date) { msg("cdmsg", "Give it a name and a date.", false); return; }
+    msg("cdmsg", "");
+    save({ countdowns: [...(S.countdowns || []), time ? { label, date, time } : { label, date }] });
+    $("cdlabel").value = ""; $("cddate").value = ""; $("cdtime").value = "";
+  });
+  $("cdlist").addEventListener("click", e => {
+    const b = e.target.closest("[data-rmcd]"); if (!b) return;
+    save({ countdowns: S.countdowns.filter((_, i) => i !== +b.dataset.rmcd) });
+  });
+
+  // ---- load
+  async function load() {
+    S = await fetch("/api/settings", { cache: "no-store" }).then(r => r.json());
+    render();
+  }
+  load();
+  setInterval(() => { if (!document.hidden) load(); }, 8000);  // pick up status changes (e.g. Gmail errors)
+</script>
+</body>
+</html>

@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DeskPulse</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #07080d;
+    --c1: #3b2bff; --c2: #ff2d87; --c3: #00c2a8;
+    --text: #f3f4f8;
+    --muted: rgba(243,244,248,.58);
+    --faint: rgba(243,244,248,.32);
+    --glass: rgba(255,255,255,.06);
+    --glass-edge: rgba(255,255,255,.12);
+    --accent: #9d8cff;
+    --gmail: #ea4335;
+  }
+  /* day / night palettes (set on <body> by script) */
+  body.dawn  { --bg:#120c18; --c1:#ff7a59; --c2:#b14bff; --c3:#ffc36b; --accent:#ffb38a; }
+  body.day   { --bg:#0b1424; --c1:#2f8bff; --c2:#22d3ee; --c3:#7c5cff; --accent:#7cc4ff; }
+  body.dusk  { --bg:#140a14; --c1:#ff5f6d; --c2:#7b2ff7; --c3:#ff9a3c; --accent:#ff9aa8; }
+  body.night { --bg:#05060b; --c1:#3b2bff; --c2:#c2187a; --c3:#00a38c; --accent:#9d8cff; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; user-select: none;
+    transition: background 4s ease; }
+
+  /* ---------- animated aurora ---------- */
+  .aurora { position: fixed; inset: -20%; filter: blur(90px) saturate(140%); opacity: .55; }
+  .blob { position: absolute; border-radius: 50%; mix-blend-mode: screen; animation: drift 38s ease-in-out infinite alternate; transition: background 4s; }
+  .b1 { width: 55vw; height: 55vw; left: 0%;  top: 5%;  background: radial-gradient(circle, var(--c1) 0%, transparent 65%); }
+  .b2 { width: 50vw; height: 50vw; left: 55%; top: 30%; background: radial-gradient(circle, var(--c2) 0%, transparent 65%); animation-duration: 46s; animation-delay: -12s; }
+  .b3 { width: 45vw; height: 45vw; left: 25%; top: 60%; background: radial-gradient(circle, var(--c3) 0%, transparent 65%); animation-duration: 52s; animation-delay: -25s; }
+  @keyframes drift {
+    0%   { transform: translate(0,0) scale(1); }
+    50%  { transform: translate(8vw,-6vh) scale(1.15); }
+    100% { transform: translate(-6vw,7vh) scale(.92); }
+  }
+  canvas#stars { position: fixed; inset: 0; }
+  .grain { position: fixed; inset: 0; opacity: .06; pointer-events: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+
+  /* ---------- layout ---------- */
+  main { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 3.2vh; padding: 3vh 4vw 4vh 9vw; }
+  .clock { text-align: center; }
+  .time { font-size: clamp(56px, 8.4vw, 170px); font-weight: 200; letter-spacing: -.04em; line-height: .9;
+    font-variant-numeric: tabular-nums; text-shadow: 0 0 60px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .date { margin-top: 1.1vh; font-size: clamp(12px, 1.05vw, 20px); color: var(--muted); letter-spacing: .32em; text-transform: uppercase; }
+  .greet { margin-top: .7vh; font-size: clamp(12px, .95vw, 17px); color: var(--muted); }
+  .quote { margin-top: 1.4vh; max-width: 46vw; font-size: clamp(12px, .95vw, 17px); color: var(--muted); font-style: italic; line-height: 1.45; }
+  .quote span { font-style: normal; color: var(--faint); }
+
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(12px, 1.2vw, 22px);
+    width: min(1180px, 100%); align-items: start; }
+  .col { display: flex; flex-direction: column; gap: clamp(12px, 1.2vw, 22px); min-width: 0; }
+
+  .card { --c: var(--accent); position: relative; padding: clamp(14px, 1.15vw, 22px); border-radius: 22px;
+    background: var(--glass); border: 1px solid var(--glass-edge);
+    backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+    box-shadow: 0 18px 50px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.08);
+    transition: border-color .6s, box-shadow .6s; overflow: hidden; }
+  .card[hidden] { display: none; }
+  .card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0; transition: opacity .8s; pointer-events: none;
+    background: radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--c) 28%, transparent), transparent 70%); }
+  .card.has { border-color: color-mix(in srgb, var(--c) 55%, transparent);
+    box-shadow: 0 18px 60px color-mix(in srgb, var(--c) 25%, transparent), inset 0 1px 0 rgba(255,255,255,.1); }
+  .card.has::before { opacity: 1; }
+  .card.bump { animation: bump .7s cubic-bezier(.2,.8,.2,1); }
+  @keyframes bump { 0%{transform:scale(1)} 35%{transform:scale(1.05)} 100%{transform:scale(1)} }
+
+  .head { position: relative; display: flex; align-items: center; gap: 10px; margin-bottom: 1.2vh; }
+  .icon { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--c); flex: none; font-size: 16px; }
+  .icon svg { width: 18px; height: 18px; }
+  .ttl { font-size: clamp(12px, .85vw, 15px); font-weight: 600; letter-spacing: .02em; }
+  .sub { margin-left: auto; font-size: clamp(11px, .75vw, 13px); color: var(--faint); }
+  .dot { margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--c); opacity: 0; }
+  .card.has .dot { opacity: 1; animation: pulse 2s ease-out infinite; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 color-mix(in srgb, var(--c) 70%, transparent)} 100%{box-shadow:0 0 0 14px transparent} }
+  .hint { font-size: clamp(11px, .78vw, 13px); color: var(--faint); line-height: 1.45; }
+  .hint code { color: var(--muted); }
+
+  /* gmail */
+  .gmail { --c: var(--gmail); }
+  .big { position: relative; font-size: clamp(38px, 3.4vw, 64px); font-weight: 250; line-height: 1; font-variant-numeric: tabular-nums; }
+  .card:not(.has) .big { color: var(--faint); }
+  .label { position: relative; margin-top: .5vh; font-size: clamp(11px, .8vw, 14px); color: var(--muted); }
+  .mails { position: relative; margin-top: 1.4vh; display: flex; flex-direction: column; gap: 8px; }
+  .mail { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.05);
+    min-width: 0; cursor: pointer; transition: background .2s, opacity .3s, transform .3s; }
+  .mail.new { animation: fadein .6s both; }
+  .mail:hover { background: rgba(255,255,255,.1); }
+  .mail.opening { transform: scale(.98); }
+  .mail.leaving { opacity: 0; transform: translateX(16px); pointer-events: none; }
+  .mail .mtxt { flex: 1; min-width: 0; }
+  .mact { display: flex; gap: 4px; opacity: 0; transition: opacity .2s; }
+  .mail:hover .mact { opacity: 1; }
+  .mact button { width: 24px; height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.1); color: var(--text);
+    font-size: 12px; cursor: pointer; transition: background .2s; }
+  .mact button[data-act="read"]:hover { background: #22c55e; }
+  .mact button[data-act="open"]:hover { background: var(--gmail); }
+  .mail .f { font-size: clamp(11px, .78vw, 13px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail .s { font-size: clamp(11px, .75vw, 13px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @keyframes fadein { from { opacity: 0; transform: translateY(4px); } }
+
+  /* weather */
+  .weather { --c: #ffb547; }
+  .wnow { display: flex; align-items: center; gap: 14px; }
+  .wemoji { font-size: clamp(34px, 3vw, 54px); line-height: 1; filter: drop-shadow(0 4px 14px rgba(0,0,0,.35)); }
+  .wtemp { font-size: clamp(34px, 3vw, 56px); font-weight: 250; line-height: 1; }
+  .wtxt { font-size: clamp(11px, .8vw, 14px); color: var(--muted); line-height: 1.5; }
+  .hours { display: flex; justify-content: space-between; margin-top: 1.4vh; padding-top: 1.1vh; border-top: 1px solid rgba(255,255,255,.08); }
+  .hour { text-align: center; font-size: clamp(10px, .72vw, 12px); color: var(--muted); }
+  .hour b { display: block; margin: 3px 0; font-size: 15px; font-weight: 400; }
+  .hour i { font-style: normal; color: var(--text); }
+
+  /* calendar */
+  .cal { --c: #4c8dff; }
+  .ev { display: flex; gap: 10px; padding: 7px 0; align-items: flex-start; }
+  .ev + .ev { border-top: 1px solid rgba(255,255,255,.07); }
+  .ev .bar { width: 3px; align-self: stretch; border-radius: 2px; background: var(--c); opacity: .5; flex: none; }
+  .ev.first .bar { opacity: 1; }
+  .ev .t { font-size: clamp(12px, .85vw, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .w { font-size: clamp(11px, .75vw, 13px); color: var(--muted); }
+  .ev.first .w { color: color-mix(in srgb, var(--c) 70%, white); }
+  .ev > div { min-width: 0; }
+  .ev .etxt { flex: 1; }
+  .ev { border-radius: 10px; margin: 0 -6px; padding: 7px 6px; transition: background .2s; }
+  .ev:hover { background: rgba(255,255,255,.06); }
+  .ev { cursor: pointer; }
+  .eact { display: flex; gap: 4px; opacity: 0; transition: opacity .2s; align-self: center; }
+  .ev:hover .eact, .eact button.on { opacity: 1; }
+  .ev:hover .eact { opacity: 1; }
+  .eact button, .hbtn { border: 0; border-radius: 7px; background: rgba(255,255,255,.1); color: var(--text);
+    font-size: 12px; cursor: pointer; transition: background .2s; }
+  .eact button { width: 24px; height: 24px; }
+  .eact button:hover { background: var(--c); }
+  .eact button.on { background: #f472b6; }
+  .ev:not(:hover) .eact { opacity: 0; }
+  .ev:not(:hover) .eact:has(button.on) { opacity: 1; }
+  .ev:not(:hover) .eact:has(button.on) button:not(.on) { visibility: hidden; }
+  .hbtn { margin-left: auto; padding: 4px 9px; font-size: 11px; color: var(--muted); }
+  .hbtn:hover { background: var(--c); color: #fff; }
+
+  /* countdown */
+  .cd { --c: #f472b6; }
+  .cds { display: flex; flex-wrap: wrap; gap: 12px 10px; }
+  .cdi { flex: 1 1 40%; min-width: 0; position: relative; }
+  .cdi .x { position: absolute; top: -4px; right: 0; border: 0; background: none; color: var(--muted); font-size: 15px;
+    cursor: pointer; opacity: 0; transition: opacity .2s, color .2s; }
+  .cdi:hover .x { opacity: 1; }
+  .cdi .x:hover { color: #f87171; }
+  .cdi .n { font-size: clamp(30px, 2.6vw, 48px); font-weight: 250; line-height: 1; font-variant-numeric: tabular-nums; }
+  .cdi .n small { font-size: .38em; color: var(--muted); margin-left: 4px; }
+  .cdi .l { margin-top: 4px; font-size: clamp(11px, .78vw, 13px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* now playing */
+  .np { --c: #1ed760; }
+  .np .song { font-size: clamp(13px, .95vw, 17px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np .artist { font-size: clamp(11px, .8vw, 14px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prog { margin-top: 1.2vh; height: 4px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .prog div { height: 100%; width: 0; background: var(--c); border-radius: 3px; transition: width 1s linear; }
+  .ptimes { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .eq { display: flex; gap: 2px; align-items: flex-end; height: 14px; margin-left: auto; }
+  .eq i { width: 3px; background: var(--c); border-radius: 1px; height: 30%; }
+  .np.playing .eq i { animation: eq 1s ease-in-out infinite alternate; }
+  .eq i:nth-child(2) { animation-delay: -.4s !important; } .eq i:nth-child(3) { animation-delay: -.7s !important; } .eq i:nth-child(4) { animation-delay: -.2s !important; }
+  @keyframes eq { 0% { height: 20%; } 100% { height: 100%; } }
+
+  /* todo */
+  .todo { --c: #a78bfa; }
+  .todo ul { list-style: none; display: flex; flex-direction: column; gap: 2px; max-height: 26vh; overflow-y: auto; scrollbar-width: none; }
+  .todo li { display: flex; gap: 9px; align-items: baseline; font-size: clamp(12px, .85vw, 15px); line-height: 1.35;
+    padding: 4px 6px; margin: 0 -6px; border-radius: 8px; cursor: pointer; transition: background .2s, opacity .3s; }
+  .todo li:hover { background: rgba(255,255,255,.06); }
+  .todo li .box { flex: none; width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid var(--faint); transform: translateY(1px);
+    display: grid; place-items: center; font-size: 9px; color: transparent; transition: all .2s; }
+  .todo li .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .todo li.done { color: var(--faint); }
+  .todo li.done .txt { text-decoration: line-through; }
+  .todo li.done .box { background: var(--c); border-color: var(--c); color: #fff; }
+  .todo li .del { flex: none; opacity: 0; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1;
+    cursor: pointer; padding: 0 2px; transition: opacity .2s, color .2s; }
+  .todo li:hover .del, .todo li.done .del { opacity: 1; }
+  .todo li .del:hover { color: #f87171; }
+  .todo li.leaving { opacity: 0; }
+  .todo .clear { margin-left: auto; border: 0; background: none; color: var(--faint); font: inherit; font-size: 11px; cursor: pointer; }
+  .todo .clear:hover { color: var(--text); }
+  .todo .clear + .sub { margin-left: 8px; }
+  .addrow { display: flex; gap: 8px; margin-top: 1vh; padding-top: 1vh; border-top: 1px solid rgba(255,255,255,.08); }
+  .addrow input { flex: 1; min-width: 0; background: rgba(255,255,255,.06); border: 1px solid transparent; border-radius: 9px;
+    padding: 6px 10px; color: var(--text); font: inherit; font-size: clamp(12px, .82vw, 14px); outline: none; transition: border-color .2s; }
+  .addrow input::placeholder { color: var(--faint); }
+  .addrow input:focus { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
+  .addrow button { border: 0; border-radius: 9px; width: 30px; background: var(--c); color: #fff; font-size: 17px; cursor: pointer; }
+
+  /* system */
+  .sys { --c: #38bdf8; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .stat { text-align: center; }
+  .stat { min-width: 0; }
+  .ring { --p: 0; --rc: var(--c); width: min(100%, clamp(42px, 3.4vw, 60px)); aspect-ratio: 1; margin: 0 auto; border-radius: 50%; display: grid; place-items: center;
+    background: conic-gradient(var(--rc) calc(var(--p) * 1%), rgba(255,255,255,.09) 0); transition: --p 1s; position: relative; }
+  .ring::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: color-mix(in srgb, var(--bg) 85%, #222); }
+  .ring span { position: relative; z-index: 1; font-size: clamp(10px, .78vw, 13px); font-variant-numeric: tabular-nums; }
+  .stat .k { margin-top: 5px; font-size: 11px; color: var(--muted); }
+  @property --p { syntax: "<number>"; inherits: false; initial-value: 0; }
+
+  .status { position: fixed; right: 54px; bottom: 16px; z-index: 3; font-size: 11px; color: rgba(255,255,255,.28); }
+  .gear { position: fixed; right: 14px; bottom: 10px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; border: 0;
+    background: rgba(255,255,255,.06); color: rgba(255,255,255,.45); font-size: 16px; cursor: pointer; transition: all .3s; }
+  .gear:hover { background: rgba(255,255,255,.16); color: #fff; transform: rotate(60deg); }
+  .hint a, .linkbtn { color: var(--accent); cursor: pointer; text-decoration: underline; background: none; border: 0; font: inherit; padding: 0; }
+  .status.off { color: #ff8a80; }
+</style>
+</head>
+<body class="night">
+  <div class="aurora"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+  <canvas id="stars"></canvas>
+  <div class="grain"></div>
+
+  <main>
+    <section class="clock">
+      <div class="time" id="time">--:--</div>
+      <div class="date" id="date"></div>
+      <div class="greet" id="greet"></div>
+      <div class="quote" id="quote"></div>
+    </section>
+
+    <section class="grid">
+      <!-- left -->
+      <div class="col">
+        <div class="card weather" id="weather">
+          <div class="head"><div class="icon">☀️</div><div class="ttl">Weather</div><div class="sub" id="wplace"></div></div>
+          <div id="wbody"><div class="hint">Choose your city in <button class="linkbtn" data-settings>Settings</button></div></div>
+        </div>
+        <div class="card cd" id="cd" hidden>
+          <div class="head"><div class="icon">⏳</div><div class="ttl">Countdown</div></div>
+          <div class="cds" id="cds"></div>
+        </div>
+      </div>
+
+      <!-- middle -->
+      <div class="col">
+        <div class="card gmail" id="gmail">
+          <div class="head">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></div>
+            <div class="ttl">Gmail</div><div class="dot"></div>
+          </div>
+          <div class="big" id="gcount">–</div>
+          <div class="label" id="glabel">unread emails</div>
+          <div class="mails" id="mails"></div>
+        </div>
+        <div class="card cal" id="cal">
+          <div class="head"><div class="icon">📅</div><div class="ttl">Next up</div><button class="hbtn" id="opencal" title="Open Google Calendar">Open ↗</button></div>
+          <div id="events"><div class="hint">Connect Google Calendar in <button class="linkbtn" data-settings>Settings</button></div></div>
+        </div>
+      </div>
+
+      <!-- right -->
+      <div class="col">
+        <div class="card np" id="np" hidden>
+          <div class="head"><div class="icon">♪</div><div class="ttl" id="npapp">Now playing</div>
+            <div class="eq"><i></i><i></i><i></i><i></i></div></div>
+          <div class="song" id="npsong"></div>
+          <div class="artist" id="npartist"></div>
+          <div class="prog"><div id="npbar"></div></div>
+          <div class="ptimes"><span id="nppos"></span><span id="nplen"></span></div>
+        </div>
+        <div class="card todo" id="todo">
+          <div class="head"><div class="icon">✓</div><div class="ttl">To do</div>
+            <button class="clear" id="cleardone" hidden>Clear done</button><div class="sub" id="todocount"></div></div>
+          <ul id="todos"></ul>
+          <form class="addrow" id="addform" autocomplete="off">
+            <input id="addinput" placeholder="Add a task…" maxlength="200">
+            <button type="submit" title="Add">+</button>
+          </form>
+        </div>
+        <div class="card sys" id="sys">
+          <div class="head"><div class="icon">⚡</div><div class="ttl">System</div><div class="sub" id="batt"></div></div>
+          <div class="stats">
+            <div class="stat"><div class="ring" id="r-bat"><span>–</span></div><div class="k">Battery</div></div>
+            <div class="stat"><div class="ring" id="r-cpu"><span>–</span></div><div class="k">CPU</div></div>
+            <div class="stat"><div class="ring" id="r-ram"><span>–</span></div><div class="k">RAM</div></div>
+            <div class="stat"><div class="ring" id="r-disk"><span>–</span></div><div class="k">Disk</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="status" id="status"></div>
+  <button class="gear" data-settings title="Settings">⚙</button>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  let S = {};
+
+  // ---------- quotes (one per day) ----------
+  const QUOTES = [
+    ["The secret of getting ahead is getting started.", "Mark Twain"],
+    ["Well done is better than well said.", "Benjamin Franklin"],
+    ["It always seems impossible until it's done.", "Nelson Mandela"],
+    ["Simplicity is the ultimate sophistication.", "Leonardo da Vinci"],
+    ["Whether you think you can or you think you can't, you're right.", "Henry Ford"],
+    ["Quality is not an act, it is a habit.", "Aristotle"],
+    ["What we think, we become.", "Buddha"],
+    ["Act as if what you do makes a difference. It does.", "William James"],
+    ["Turn your wounds into wisdom.", "Oprah Winfrey"],
+    ["Little by little, one travels far.", "J.R.R. Tolkien"],
+    ["Dream big and dare to fail.", "Norman Vaughan"],
+    ["Energy and persistence conquer all things.", "Benjamin Franklin"],
+    ["You miss 100% of the shots you don't take.", "Wayne Gretzky"],
+    ["The best way out is always through.", "Robert Frost"],
+    ["Do what you can, with what you have, where you are.", "Theodore Roosevelt"],
+    ["Stay hungry, stay foolish.", "Stewart Brand"],
+    ["Knowledge is power.", "Francis Bacon"],
+    ["Fortune favours the bold.", "Virgil"],
+    ["The journey of a thousand miles begins with one step.", "Lao Tzu"],
+    ["Be yourself; everyone else is already taken.", "Oscar Wilde"],
+    ["If you're going through hell, keep going.", "Winston Churchill"],
+    ["Make each day your masterpiece.", "John Wooden"],
+    ["Everything you can imagine is real.", "Pablo Picasso"],
+    ["Happiness depends upon ourselves.", "Aristotle"],
+    ["Imagination is more important than knowledge.", "Albert Einstein"],
+    ["Hard work beats talent when talent doesn't work hard.", "Tim Notke"],
+    ["Small deeds done are better than great deeds planned.", "Peter Marshall"],
+    ["Luck is what happens when preparation meets opportunity.", "Seneca"],
+    ["The only way to do great work is to love what you do.", "Steve Jobs"],
+    ["Start where you are. Use what you have. Do what you can.", "Arthur Ashe"],
+    ["We are what we repeatedly do.", "Will Durant"],
+  ];
+  function setQuote() {
+    const d = new Date(), day = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
+    const [q, a] = QUOTES[day % QUOTES.length];
+    $("quote").innerHTML = `“${esc(q)}” <span>— ${esc(a)}</span>`;
+  }
+
+  // ---------- clock + theme ----------
+  function theme(h) { return h >= 5 && h < 8 ? "dawn" : h >= 8 && h < 17 ? "day" : h >= 17 && h < 20 ? "dusk" : "night"; }
+  function tick() {
+    const d = new Date(), h = d.getHours();
+    $("time").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+    const name = S.name ? `, ${S.name}` : "";
+    $("greet").textContent = (h < 5 ? "Burning the midnight oil" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + name;
+    const t = theme(h);
+    if (!document.body.classList.contains(t)) document.body.className = t;
+    if (d.getSeconds() === 0) { setQuote(); renderEvents(); renderCountdowns(); }
+    renderMediaTime();
+  }
+
+  // ---------- helpers ----------
+  function animateTo(el, to) {
+    const from = parseInt(el.textContent) || 0, start = performance.now(), dur = 700;
+    (function step(t) {
+      const p = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(from + (to - from) * e);
+      if (p < 1) requestAnimationFrame(step);
+    })(start);
+  }
+  function bump(el) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+  const mmss = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  function rel(ms) {
+    const m = Math.round(ms / 6e4);
+    if (m < 1) return "now";
+    if (m < 60) return `in ${m} min`;
+    const h = Math.floor(m / 60), r = m % 60;
+    if (h < 24) return `in ${h} h${r ? " " + r + " min" : ""}`;
+    return `in ${Math.round(h / 24)} days`;
+  }
+
+  // ---------- gmail ----------
+  let lastMail, mailKey = null, shownUids = new Set(), mailBusy = false;
+  function renderGmail(force) {
+    if (mailBusy && !force) return;
+    const card = $("gmail"), n = S.gmail;
+    if (n == null) {
+      $("gcount").textContent = "–"; card.classList.remove("has");
+      $("glabel").textContent = "unread emails";
+      if (mailKey !== "none") $("mails").innerHTML = `<div class="hint">Connect Gmail in <button class="linkbtn" data-settings>Settings</button></div>`;
+      mailKey = "none";
+      return;
+    }
+    if (lastMail !== n) { animateTo($("gcount"), n); if (lastMail !== undefined && n > lastMail) bump(card); lastMail = n; }
+    card.classList.toggle("has", n > 0);
+    $("glabel").textContent = n === 0 ? "Inbox zero ✨" : n === 1 ? "unread email" : "unread emails";
+    const list = S.gmail_preview || [];
+    const key = JSON.stringify(list);
+    if (key === mailKey) return;              // nothing changed: leave the DOM alone (no flicker)
+    mailKey = key;
+    $("mails").innerHTML = list.map(m =>
+      `<div class="mail${shownUids.has(m.uid) ? "" : " new"}" data-uid="${esc(m.uid)}" title="Open in Gmail">
+         <div class="mtxt"><div class="f">${esc(m.from)}</div><div class="s">${esc(m.subject)}</div></div>
+         <div class="mact">
+           <button data-act="read" title="Mark as read">✓</button>
+           <button data-act="open" title="Open in Gmail">↗</button>
+         </div>
+       </div>`).join("");
+    shownUids = new Set(list.map(m => m.uid));
+  }
+  async function gmailAction(action, uid) {
+    mailBusy = true;
+    try {
+      const r = await fetch("/api/gmail", { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" },
+        body: JSON.stringify({ action, uid }) });
+      const j = await r.json();
+      if (j.ok) { S.gmail = j.gmail; S.gmail_preview = j.gmail_preview; }
+    } catch (e) {}
+    mailBusy = false;
+    renderGmail(true);
+  }
+  $("mails").addEventListener("click", e => {
+    const row = e.target.closest(".mail");
+    if (!row) return;
+    const btn = e.target.closest("button[data-act]");
+    if (btn && btn.dataset.act === "read") {
+      row.classList.add("leaving");
+      if (S.gmail > 0) animateTo($("gcount"), S.gmail - 1);
+      gmailAction("read", row.dataset.uid);
+    } else {
+      row.classList.add("opening");
+      setTimeout(() => row.classList.remove("opening"), 600);
+      gmailAction("open", row.dataset.uid);
+    }
+  });
+
+  // ---------- weather ----------
+  function wEmoji(code, day) {
+    if (code === 0) return day ? "☀️" : "🌙";
+    if (code <= 2) return day ? "🌤️" : "☁️";
+    if (code === 3) return "☁️";
+    if (code <= 48) return "🌫️";
+    if (code <= 57) return "🌦️";
+    if (code <= 67) return "🌧️";
+    if (code <= 77) return "❄️";
+    if (code <= 82) return "🌧️";
+    if (code <= 86) return "🌨️";
+    return "⛈️";
+  }
+  let weatherKey = "";
+  function renderWeather() {
+    const w = S.weather;
+    if (!w) return;
+    const wk = JSON.stringify(w) + new Date().getHours();
+    if (wk === weatherKey) return;
+    weatherKey = wk;
+    $("weather").querySelector(".icon").textContent = wEmoji(w.code, w.is_day);
+    $("wplace").textContent = w.place;
+    $("wbody").innerHTML = `
+      <div class="wnow">
+        <div class="wemoji">${wEmoji(w.code, w.is_day)}</div>
+        <div><div class="wtemp">${w.temp}°</div></div>
+        <div class="wtxt">${esc(w.text)}<br>H ${w.high}° · L ${w.low}°<br>Feels ${w.feels}° · ☔ ${w.rain ?? 0}%</div>
+      </div>
+      <div class="hours">${(w.hours || []).slice(0, 5).map(h => {
+        const hr = parseInt(h.time), day = hr >= parseInt(w.sunrise) && hr < parseInt(w.sunset);
+        return `<div class="hour">${h.time}<b>${wEmoji(h.code, day)}</b><i>${h.temp}°</i></div>`; }).join("")}</div>`;
+  }
+
+  // ---------- calendar ----------
+  let eventsKey = "";
+  function renderEvents() {
+    const ev = S.events;
+    if (!ev || !S.calendar_on) return;
+    const ek = JSON.stringify(ev) + Math.floor(Date.now() / 60000);
+    if (ek === eventsKey) return;
+    eventsKey = ek;
+    if (!ev.length) { $("events").innerHTML = `<div class="hint">Nothing on your calendar in the next month 🎉</div>`; return; }
+    const counted = new Set((S.countdowns || []).map(c => c.label + "|" + c.date));
+    const now = Date.now();
+    $("events").innerHTML = ev.slice(0, 3).map((e, i) => {
+      const s = new Date(e.start), en = new Date(e.end);
+      let when;
+      if (e.all_day) {
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const diff = Math.round((s - today) / 864e5);
+        when = diff <= 0 ? "Today · all day" : diff === 1 ? "Tomorrow · all day" : s.toLocaleDateString([], { weekday: "long" }) + " · all day";
+      } else if (s <= now) {
+        when = `Now · ends ${rel(en - now)}`;
+      } else {
+        const sameDay = s.toDateString() === new Date().toDateString();
+        const time = s.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        when = (s - now < 6 * 36e5) ? `${rel(s - now)} · ${time}` :
+          `${sameDay ? "Today" : s.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} · ${time}`;
+      }
+      const isCd = counted.has(e.title.slice(0, 80) + "|" + ymd(s));
+      return `<div class="ev ${i === 0 ? "first" : ""}" data-id="${esc(e.id)}"><div class="bar"></div>
+        <div class="etxt"><div class="t">${esc(e.title)}</div><div class="w">${esc(when)}${e.location ? " · " + esc(e.location) : ""}</div></div>
+        <div class="eact">
+          <button data-act="countdown" class="${isCd ? "on" : ""}" title="${isCd ? "Remove countdown" : "Count down to this"}">⏳</button>
+          <button data-act="open" title="Open in Google Calendar">↗</button>
+        </div></div>`;
+    }).join("");
+  }
+
+  // ---------- countdowns ----------
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  let cdKey = "";
+  function renderCountdowns() {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const now = Date.now();
+    const list = (S.countdowns || []).map(c => {
+      const [y, m, d] = String(c.date).split("-").map(Number);
+      const [hh, mm] = String(c.time || "").split(":").map(Number);
+      const at = c.time ? new Date(y, m - 1, d, hh, mm).getTime() : null;
+      return { label: c.label, date: c.date, at, days: Math.round((new Date(y, m - 1, d) - today) / 864e5) };
+    }).filter(c => !isNaN(c.days) && c.days >= 0 && !(c.at && c.at < now - 36e5))
+      .sort((a, b) => a.days - b.days || (a.at || 0) - (b.at || 0)).slice(0, 4);
+    const html = list.map(c => {
+      let num, unit;
+      if (c.days > 0) { num = c.days; unit = c.days === 1 ? "day" : "days"; }
+      else if (c.at && c.at > now) {
+        const mins = Math.round((c.at - now) / 6e4);
+        if (mins >= 60) { num = Math.floor(mins / 60); unit = `h ${mins % 60}m`; } else { num = mins; unit = "min"; }
+      } else { num = "🎉"; unit = c.at ? "now" : "today"; }
+      return `<div class="cdi"><button class="x" data-label="${esc(c.label)}" data-date="${esc(c.date)}" title="Remove countdown">×</button>
+        <div class="n">${num}<small>${unit}</small></div><div class="l">until ${esc(c.label)}</div></div>`;
+    }).join("");
+    $("cd").hidden = !list.length;
+    if (html !== cdKey) { $("cds").innerHTML = html; cdKey = html; }
+  }
+  async function post(url, body) {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" }, body: JSON.stringify(body) });
+      return await r.json();
+    } catch (e) { return { ok: false }; }
+  }
+  $("cds").addEventListener("click", async e => {
+    const x = e.target.closest(".x"); if (!x) return;
+    x.closest(".cdi").style.opacity = ".3";
+    const j = await post("/api/countdown", { action: "remove", label: x.dataset.label, date: x.dataset.date });
+    if (j.ok) S.countdowns = j.countdowns;
+    eventsKey = ""; renderCountdowns(); renderEvents();
+  });
+  $("opencal").addEventListener("click", () => post("/api/calendar", { action: "open" }));
+  $("events").addEventListener("click", async e => {
+    const row = e.target.closest(".ev"); if (!row) return;
+    const btn = e.target.closest("button[data-act]");
+    if (btn && btn.dataset.act === "countdown") {
+      const ev = (S.events || []).find(x => x.id === row.dataset.id); if (!ev) return;
+      let j;
+      if (btn.classList.contains("on")) j = await post("/api/countdown", { action: "remove", label: ev.title.slice(0, 80), date: ymd(new Date(ev.start)) });
+      else { btn.classList.add("on"); j = await post("/api/calendar", { action: "countdown", id: row.dataset.id }); }
+      if (j.ok) S.countdowns = j.countdowns;
+      eventsKey = ""; renderCountdowns(); renderEvents();
+    } else {
+      post("/api/calendar", { action: "open", id: row.dataset.id });
+    }
+  });
+
+  // ---------- now playing ----------
+  function renderMedia() {
+    const m = S.media;
+    $("np").hidden = !m;
+    if (!m) return;
+    $("np").classList.toggle("playing", m.playing);
+    $("np").classList.toggle("has", m.playing);
+    $("npapp").textContent = m.playing ? `Now playing · ${m.app}` : `Paused · ${m.app}`;
+    $("npsong").textContent = m.title;
+    $("npartist").textContent = [m.artist, m.album].filter(Boolean).join(" — ");
+    renderMediaTime();
+  }
+  function renderMediaTime() {
+    const m = S.media;
+    if (!m || !m.length) { if ($("npbar")) { $("npbar").style.width = "0"; $("nppos").textContent = ""; $("nplen").textContent = ""; } return; }
+    let pos = m.position + (m.playing ? Date.now() / 1000 - m.position_at : 0);
+    pos = Math.min(Math.max(pos, 0), m.length);
+    $("npbar").style.width = (100 * pos / m.length) + "%";
+    $("nppos").textContent = mmss(pos); $("nplen").textContent = mmss(m.length);
+  }
+
+  // ---------- notes ----------
+  let notesKey = "", notesBusy = false;
+  function renderNotes(force) {
+    if (notesBusy && !force) return;
+    const n = S.notes || [];
+    const key = JSON.stringify(n);
+    if (key === notesKey && !force) return;   // don't redraw (and lose hover) when nothing changed
+    notesKey = key;
+    const left = n.filter(x => !x.done).length, done = n.length - left;
+    $("todocount").textContent = !n.length ? "" : left ? `${left} left` : "all done 🎉";
+    $("cleardone").hidden = !done;
+    $("todos").innerHTML = n.length ? n.map((x, i) =>
+      `<li class="${x.done ? "done" : ""}" data-i="${i}"><span class="box">✓</span><span class="txt">${esc(x.text)}</span>` +
+      `<button class="del" data-del="${i}" title="Remove">×</button></li>`).join("")
+      : `<div class="hint">Nothing to do. Add something below.</div>`;
+  }
+  async function notesAction(body) {
+    notesBusy = true;
+    try {
+      const r = await fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (j.ok) { S.notes = j.notes; }
+    } catch (e) {}
+    notesBusy = false;
+    renderNotes(true);
+  }
+  $("todos").addEventListener("click", e => {
+    const del = e.target.closest("[data-del]");
+    const li = e.target.closest("li");
+    if (!li) return;
+    if (del) { li.classList.add("leaving"); setTimeout(() => notesAction({ action: "remove", index: +del.dataset.del }), 200); }
+    else { li.classList.toggle("done"); notesAction({ action: "toggle", index: +li.dataset.i }); }
+  });
+  $("cleardone").addEventListener("click", () => notesAction({ action: "clear_done" }));
+  $("addform").addEventListener("submit", e => {
+    e.preventDefault();
+    const v = $("addinput").value.trim();
+    if (!v) return;
+    $("addinput").value = "";
+    notesAction({ action: "add", text: v });
+  });
+
+  // ---------- system ----------
+  function ring(id, pct, txt, color) {
+    const r = $(id); r.style.setProperty("--p", pct ?? 0);
+    if (color) r.style.setProperty("--rc", color); else r.style.removeProperty("--rc");
+    r.querySelector("span").textContent = txt;
+  }
+  function renderSystem() {
+    const s = S.system; if (!s) return;
+    const b = s.battery;
+    if (b) {
+      const col = b.charging ? "#4ade80" : b.percent <= 20 ? "#f87171" : null;
+      ring("r-bat", b.percent, b.percent + "%", col);
+      $("batt").textContent = b.charging ? "⚡ charging" : b.minutes_left ? `${Math.floor(b.minutes_left / 60)}h ${b.minutes_left % 60}m left` : "";
+    } else { ring("r-bat", 100, "AC"); $("batt").textContent = ""; }
+    ring("r-cpu", s.cpu, (s.cpu ?? "–") + "%", s.cpu > 85 ? "#f87171" : null);
+    ring("r-ram", s.ram.percent, s.ram.percent + "%", s.ram.percent > 85 ? "#fbbf24" : null);
+    ring("r-disk", s.disk.percent, s.disk.free_gb + "G", s.disk.percent > 90 ? "#f87171" : null);
+  }
+
+  // ---------- settings ----------
+  // opens the settings page in your normal browser (typing in the wallpaper itself is awkward)
+  document.addEventListener("click", e => {
+    if (!e.target.closest("[data-settings]")) return;
+    fetch("/api/open-settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" }, body: "{}" });
+  });
+
+  // ---------- poll ----------
+  async function refresh() {
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      S = await r.json();
+      // reload the wallpaper by itself when index.html is updated (but not while you're typing a task)
+      if (S.page_version) {
+        if (window.pageVersion && S.page_version !== window.pageVersion && document.activeElement !== $("addinput")) { location.reload(); return; }
+        window.pageVersion = S.page_version;
+      }
+      renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem();
+      $("status").textContent = S.updated ? "updated " + S.updated.slice(11, 16) : "";
+      $("status").classList.remove("off");
+    } catch (e) {
+      $("status").textContent = "DeskPulse isn't running – start it from the Start menu";
+      $("status").classList.add("off");
+    }
+  }
+  setQuote(); tick(); setInterval(tick, 1000);
+  refresh(); setInterval(refresh, 3000);
+
+  // ---------- drifting particles ----------
+  const cv = $("stars"), ctx = cv.getContext("2d");
+  let W, H, stars = [];
+  function resize() {
+    W = cv.width = innerWidth * devicePixelRatio; H = cv.height = innerHeight * devicePixelRatio;
+    stars = Array.from({ length: Math.round((innerWidth * innerHeight) / 9000) }, () => ({
+      x: Math.random() * W, y: Math.random() * H, r: (Math.random() * 1.2 + .3) * devicePixelRatio,
+      vx: (Math.random() - .5) * .08, vy: -(Math.random() * .12 + .02), tw: Math.random() * Math.PI * 2 }));
+  }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    for (const s of stars) {
+      s.x += s.vx; s.y += s.vy; s.tw += .015;
+      if (s.y < -5) { s.y = H + 5; s.x = Math.random() * W; }
+      ctx.globalAlpha = .25 + Math.sin(s.tw) * .2 + .2;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fillStyle = "#fff"; ctx.fill();
+    }
+    requestAnimationFrame(draw);
+  }
+  addEventListener("resize", resize); resize(); draw();
+</script>
+</body>
+</html>

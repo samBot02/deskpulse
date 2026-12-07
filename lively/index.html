@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>DeskPulse</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05060b; color: rgba(255,255,255,.4);
+    font: 13px "Segoe UI", sans-serif; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+<div id="msg">Starting…</div>
+<script>
+  // Lively loads this file. It waits for the DeskPulse backend, then opens the live wallpaper from it.
+  const URL = "http://127.0.0.1:8765/";
+  function attempt() {
+    fetch(URL, { mode: "no-cors", cache: "no-store" })
+      .then(() => location.replace(URL))
+      .catch(() => { document.getElementById("msg").textContent = "Waiting for DeskPulse to start…"; setTimeout(attempt, 3000); });
+  }
+  attempt();
+</script>
+</body>
+</html>

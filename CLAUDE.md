@@ -1,0 +1,35 @@
+# DeskPulse
+
+A live, interactive Windows wallpaper. A small local Python server provides the data and pages, and [Lively Wallpaper](https://github.com/rocksdanister/lively) shows the page as the desktop background. Public repo: https://github.com/samBot02/deskpulse
+
+## Layout
+- `server.py`: the whole backend. It's an HTTP server on `127.0.0.1:8765` with background pollers for Gmail (IMAP), weather (Open-Meteo), calendar (iCal), system stats (ctypes) and media (winrt). It serves `web/`, `/settings`, `/api/state` and the POST `/api/*` actions.
+- `credstore.py`: Windows Credential Manager wrapper (ctypes). The Gmail app password lives under the target `DeskPulse:gmail` and migrates automatically from the old name `UnreadWallpaper:gmail`.
+- `web/index.html`: the wallpaper, a single file with inline CSS and JS and no build step. It polls `/api/state` every 3 s and reloads itself when its own file changes (`page_version`).
+- `web/settings.html`: the settings page. It opens in the user's normal browser, because typing inside the wallpaper is unreliable.
+- `lively/`: a tiny Lively project whose `index.html` waits for the server, then redirects to it.
+- `install.ps1` / `install.bat`, `uninstall.ps1` / `uninstall.bat`: the installer and uninstaller. Keep them ASCII-only, because Windows PowerShell 5.1 reads BOM-less files as ANSI.
+
+## Where things live on a user's PC
+- App: `%LOCALAPPDATA%\Programs\DeskPulse` (a copy made by the installer)
+- User data: `%APPDATA%\DeskPulse\config.json` and `notes.txt`. Never in the repo folder. Both are gitignored.
+- Startup: a `DeskPulse.lnk` shortcut in the Startup folder and one in the Start menu (the Start menu one passes `--open-settings`)
+
+## Working on it
+- The running wallpaper uses the **installed copy**, not this folder. After editing, copy the changed files to `%LOCALAPPDATA%\Programs\DeskPulse`, then restart the server. To restart, stop the `pythonw.exe` whose command line contains `server.py` and start `pythonw "%LOCALAPPDATA%\Programs\DeskPulse\server.py"`. Changes to `web/index.html` alone need no restart, because the wallpaper reloads itself.
+- Dev run from source: `start.bat`, or `pythonw server.py --open-settings`. It needs `pip install -r requirements.txt`.
+- Test in the browser at `http://127.0.0.1:8765/` and `/settings`. The desktop is about 1536×864 CSS px, so check layouts at that size.
+- Don't press media controls, mark emails read or similar while testing on the owner's machine without asking, because they act on real accounts and playback. If a test changes settings, restore them afterwards.
+
+## Security rules (keep these)
+- Bind to `127.0.0.1` only. `_host_ok()` rejects any Host header other than `127.0.0.1:port` or `localhost:port` (DNS-rebinding protection).
+- Never add `Access-Control-Allow-Origin`.
+- Every POST must carry the `X-Wallpaper: 1` header and a JSON content type, and be on the path allow-list in `do_POST`. Validate all input server-side (see `save_settings`, `clean_layout`).
+- Gmail and calendar actions only work on items currently shown on the wallpaper (`_preview`, `_event`). URLs opened with `os.startfile` are always built by the server, never taken from the request.
+- Never write the app password to a file. Never commit `config.json`, `notes.txt`, emails, calendar URLs (`private-…`) or other personal data. Scan before pushing.
+
+## Config keys (`config.json`)
+`name`, `gmail{address,query,previews}`, `weather{city,place,latitude,longitude,units}`, `calendar{ical_urls,days_ahead}`, `countdowns[{label,date,time?}]`, `widgets{clock,quote,weather,countdown,gmail,calendar,media,todo,system}`, `look{theme,clock,seconds,aurora,particles,size}`, `layout` (3 column lists of card keys), `port`, `poll_seconds`. Defaults live in `DEFAULT_CONFIG`; `load_config()` merges dicts one level deep.
+
+## Commits
+Make small, descriptive commits on `main` and push to `origin`. Update `README.md` when a feature changes something users see.

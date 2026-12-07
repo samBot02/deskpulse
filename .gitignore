@@ -1,9 +1,17 @@
 # personal data - DeskPulse keeps these in %APPDATA%\DeskPulse, but never commit them if they turn up here
 config.json
 notes.txt
+phone.json
+phone-cert.pem
+phone-key.pem
 *.tmp
 
 __pycache__/
 *.pyc
 .vscode/
 .idea/
+
+# build output
+build/
+dist/
+*.spec

@@ -983,7 +983,8 @@ class PhoneLink:
             uid = int(m.get("_id") or m.get("u_id") or 0)
         except (TypeError, ValueError):
             uid = 0
-        key = f"u{uid}" if uid else f"t{date}-{hashlib.sha1(body.encode()).hexdigest()[:10]}"
+        # texts and picture messages are numbered separately on the phone, so the date goes in the key too
+        key = f"u{uid}:{date}" if uid else f"t{date}-{hashlib.sha1(body.encode()).hexdigest()[:10]}"
         out = kind in (2, 4, 5, 6)         # sent, outbox, failed, queued; 1 is received
         msg = {"key": key, "body": body, "date": date, "out": out, "failed": kind == 5,
                "read": str(m.get("read")).lower() in ("1", "true"),

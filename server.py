@@ -1027,6 +1027,8 @@ def phone_page_url(port, view, ident=None):
     """The address of the Phone page (opened in the normal browser, where typing works)."""
     url = f"http://127.0.0.1:{int(port)}/phone"
     if view == "thread":
+        if not str(ident).isdigit():
+            raise ValueError("bad conversation id")
         return f"{url}#t={int(ident)}"
     if view == "note":
         if not phone_link.notification_info(str(ident)[:300]):

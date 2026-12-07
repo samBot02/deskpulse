@@ -115,6 +115,24 @@ class SettingsTests(TempDataDir):
         self.assertEqual(look["theme"], "auto")
         self.assertEqual(look["size"], "large")
 
+    def test_old_installs_keep_their_weather_card(self):
+        self.write_config('{"name": "Sam", "look": {"theme": "day"}}')
+        server.init_data()
+        cfg = server.load_config()
+        self.assertEqual((cfg["look"]["forecast"], cfg["look"]["theme"], cfg["name"]), ("hours", "day", "Sam"))
+        self.write_config('{"name": "Sam"}')
+        server.init_data()
+        self.assertEqual(server.load_config()["look"]["forecast"], "hours")
+        self.write_config('{"look": {"forecast": "days"}}')
+        server.init_data()
+        self.assertEqual(server.load_config()["look"]["forecast"], "days")
+
+    def test_migration_leaves_a_broken_config_alone(self):
+        self.write_config("{oops")
+        server.init_data()
+        with open(server.CONFIG_PATH, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{oops")
+
     def test_forecast_choice(self):
         self.assertEqual(server.load_config()["look"]["forecast"], "both")
         server.save_settings({"look": {"forecast": "days"}})
@@ -317,19 +335,33 @@ class WeatherTests(unittest.TestCase):
                        "precipitation_probability": [10] * 48},
         }
 
-    def test_five_day_forecast(self):
+    def poll(self, data):
         cfg = {"weather": {"latitude": 51.5, "longitude": -0.1, "place": "London", "units": "celsius"}}
         with mock.patch.dict(server.state, {"weather": None, "errors": {}}), \
-                mock.patch.object(server, "http_json", return_value=self.forecast()) as h:
+                mock.patch.object(server, "http_json", return_value=data) as h:
             server.poll_weather(cfg)
-            w = server.state["weather"]
-        self.assertIn("forecast_days=6", h.call_args[0][0])
+            return server.state["weather"], h.call_args[0][0]
+
+    def test_five_day_forecast(self):
+        data = self.forecast()
+        data["daily"]["temperature_2m_max"][3] = 5.5
+        w, url = self.poll(data)
+        self.assertIn("forecast_days=6", url)
         self.assertEqual((w["temp"], w["high"], w["low"]), (7, 9, 3))
         self.assertEqual(len(w["hours"]), 5)
-        # today is left out (it's the H/L above), and a day with missing temperatures is skipped
-        self.assertEqual([d["date"] for d in w["days"]], ["2026-12-08", "2026-12-09", "2026-12-11", "2026-12-12"])
+        # today is left out: it's the H/L line above
+        self.assertEqual([d["date"] for d in w["days"]],
+                         ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"])
         self.assertEqual(w["days"][0], {"date": "2026-12-08", "code": 0, "text": "Clear", "high": 11, "low": 2, "rain": 0})
-        self.assertIsNone(w["days"][2]["rain"])
+        self.assertIsNone(w["days"][3]["rain"])
+
+    def test_stops_at_missing_day(self):
+        # no gap in the row: Tue, Wed and then nothing, rather than Tue, Wed, Fri
+        w, _ = self.poll(self.forecast())
+        self.assertEqual([d["date"] for d in w["days"]], ["2026-12-08", "2026-12-09"])
+        data = self.forecast()
+        data["daily"]["weather_code"][1] = None
+        self.assertEqual(self.poll(data)[0]["days"], [])
 
 
 class PollTimingTests(unittest.TestCase):

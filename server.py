@@ -125,10 +125,31 @@ def init_data():
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(DEFAULT_CONFIG, f, indent=2)
             f.write("\n")
+    else:
+        keep_old_weather_card()
     if not os.path.exists(NOTES_PATH):
         with open(NOTES_PATH, "w", encoding="utf-8") as f:
             f.write(STARTER_NOTES)
     return first_run
+
+
+def keep_old_weather_card():
+    """Installs from before the 5-day forecast keep the weather card they had (next hours only),
+    so an update doesn't make the card taller and push other cards off a full screen.
+    They can switch the forecast on in Settings > Weather. New installs show both."""
+    def migrate(cfg):
+        look = cfg.get("look")
+        if not isinstance(look, dict):
+            look = cfg["look"] = {}
+        look.setdefault("forecast", "hours")
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and "forecast" not in (raw.get("look") if isinstance(raw.get("look"), dict) else {}):
+            update_config(migrate)
+            log.info("kept the weather card as it was (forecast: hours)")
+    except (OSError, ValueError):
+        pass  # a broken config.json is reported by load_config(); nothing to migrate then
 
 
 def setup_logging():
@@ -552,12 +573,15 @@ def poll_weather(cfg):
         hours = [{"time": hourly["time"][i][11:16], "temp": round(hourly["temperature_2m"][i]),
                   "code": hourly["weather_code"][i], "rain": hourly["precipitation_probability"][i]}
                  for i in range(start + 1, min(start + 16, len(hourly["time"])), 3)]
-        # the next 5 days (index 0 is today, already shown as H/L above)
-        days = [{"date": daily["time"][i], "code": daily["weather_code"][i], "text": WMO.get(daily["weather_code"][i], ""),
-                 "high": round(daily["temperature_2m_max"][i]), "low": round(daily["temperature_2m_min"][i]),
-                 "rain": daily["precipitation_probability_max"][i]}
-                for i in range(1, len(daily["time"]))
-                if daily["temperature_2m_max"][i] is not None and daily["temperature_2m_min"][i] is not None][:5]
+        # the next 5 days (index 0 is today, already shown as H/L above); stop at a day with
+        # missing data rather than skip it, so the row never jumps from Wednesday to Friday
+        days = []
+        for i in range(1, min(6, len(daily["time"]))):
+            code, hi, lo = daily["weather_code"][i], daily["temperature_2m_max"][i], daily["temperature_2m_min"][i]
+            if None in (code, hi, lo):
+                break
+            days.append({"date": daily["time"][i], "code": code, "text": WMO.get(code, ""),
+                         "high": round(hi), "low": round(lo), "rain": daily["precipitation_probability_max"][i]})
         set_state(weather={
             "place": place, "unit": "°F" if unit == "fahrenheit" else "°C",
             "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),

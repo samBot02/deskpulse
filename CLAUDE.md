@@ -19,6 +19,8 @@ A live, interactive Windows wallpaper. A small local Python server provides the 
 ## Working on it
 - The running wallpaper uses the **installed copy**, not this folder. After editing, copy the changed files to `%LOCALAPPDATA%\Programs\DeskPulse`, then restart the server. To restart, stop the `pythonw.exe` whose command line contains `server.py` and start `pythonw "%LOCALAPPDATA%\Programs\DeskPulse\server.py"`. Changes to `web/index.html` alone need no restart, because the wallpaper reloads itself.
 - Dev run from source: `start.bat`, or `pythonw server.py --open-settings`. It needs `pip install -r requirements.txt`.
+- Run `python -m unittest` before committing. The tests use a temp data folder and run on Linux too (Windows-only parts are guarded by `IS_WINDOWS`), and GitHub Actions runs them on Windows and Linux.
+- Errors and problems are logged to `%APPDATA%\DeskPulse\deskpulse.log` (rotating, about 0.5 MB).
 - Test in the browser at `http://127.0.0.1:8765/` and `/settings`. The desktop is about 1536×864 CSS px, so check layouts at that size.
 - Don't press media controls, mark emails read or similar while testing on the owner's machine without asking, because they act on real accounts and playback. If a test changes settings, restore them afterwards.
 

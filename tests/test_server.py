@@ -5,13 +5,17 @@ The Windows-only parts (system stats, Credential Manager, media) are skipped on 
 """
 
 import http.client
+import itertools
 import json
 import os
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -274,11 +278,127 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIsNone(self.check({"tag_name": "v9.0.0", "html_url": "https://evil.example/x"}))
         self.assertIsNone(self.check(self.release("nightly")))
 
+    def test_no_releases_clears_an_old_error(self):
+        server.set_error("updates", "offline")
+        err = urllib.error.HTTPError(server.RELEASES_API, 404, "Not Found", None, None)
+        with mock.patch.object(server, "http_json", side_effect=err):
+            server.poll_updates({"check_updates": True})
+        self.assertNotIn("updates", server.state["errors"])
+        self.assertIsNone(server.state["update"])
+
     def test_can_be_turned_off(self):
         with mock.patch.object(server, "http_json") as h:
             server.poll_updates({"check_updates": False})
         h.assert_not_called()
         self.assertIsNone(server.state["update"])
+
+
+class PollTimingTests(unittest.TestCase):
+    """Pollers retry soon after a failure and notice when the PC wakes from sleep."""
+
+    def test_next_wait(self):
+        self.assertEqual(server.next_wait(900, 0), 900)
+        self.assertEqual(server.next_wait(900, 1), 60)
+        self.assertEqual(server.next_wait(900, 2), 120)
+        self.assertEqual(server.next_wait(900, 5), 900)  # never longer than the normal interval
+        self.assertEqual(server.next_wait(30, 1), 30)
+        self.assertEqual(server.next_wait(12 * 3600, 500), 12 * 3600)
+
+    def test_poke_wakes_it(self):
+        ev = threading.Event()
+        ev.set()
+        self.assertTrue(server.wait_or_wake(ev, 3600))
+
+    def test_waits_the_time(self):
+        t = time.monotonic()
+        self.assertFalse(server.wait_or_wake(threading.Event(), 0.05, step=0.01))
+        self.assertGreaterEqual(time.monotonic() - t, 0.04)
+
+    def test_wakes_after_sleep(self):
+        # the wall clock jumps forward while the PC sleeps; the monotonic one may not
+        walls = itertools.chain([1000.0], itertools.repeat(1000.0 + 8 * 3600))
+        t = time.monotonic()
+        self.assertFalse(server.wait_or_wake(threading.Event(), 900, step=0.01,
+                                             wall=lambda: next(walls), mono=lambda: 0.0))
+        self.assertLess(time.monotonic() - t, 1)
+
+    def test_clock_set_back_doesnt_stretch_the_wait(self):
+        walls = itertools.chain([1000.0], itertools.repeat(0.0))
+        t = time.monotonic()
+        self.assertFalse(server.wait_or_wake(threading.Event(), 0.05, step=0.01, wall=lambda: next(walls)))
+        self.assertLess(time.monotonic() - t, 1)
+
+    def test_every_backs_off_then_recovers(self):
+        name, waits, results = "test-poller", [], ["fail", "fail", "ok", "fail"]
+        done = threading.Event()
+
+        def fn():
+            server.set_error(name, "offline" if results.pop(0) == "fail" else None)
+
+        def fake_wait(ev, secs):
+            waits.append(secs)
+            if not results:
+                done.set()
+                raise SystemExit  # ends the poller thread quietly
+        self.addCleanup(lambda: (server.set_error(name, None), server.wake.pop(name, None)))
+        with mock.patch.object(server, "wait_or_wake", side_effect=fake_wait), mock.patch.object(server, "log"):
+            server.every(name, lambda: 900, fn)
+            self.assertTrue(done.wait(5))
+        self.assertEqual(waits, [60, 120, 900, 60])
+
+
+class CalendarOfflineTests(unittest.TestCase):
+    """Losing the network shouldn't blank the calendar card."""
+
+    URL = "https://calendar.example/private-test/basic.ics"
+
+    def setUp(self):
+        try:
+            import icalendar  # noqa: F401
+            import recurring_ical_events  # noqa: F401
+        except ImportError:
+            self.skipTest("needs icalendar and recurring-ical-events")
+        start = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
+        fmt = "%Y%m%dT%H%M%SZ"
+        self.ics = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\n"
+                    "UID:1@test\r\nDTSTAMP:" + start.strftime(fmt) + "\r\n"
+                    "DTSTART:" + start.strftime(fmt) + "\r\nDTEND:" + (start + timedelta(hours=1)).strftime(fmt) + "\r\n"
+                    "SUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode()
+        patches = [mock.patch.dict(server.state, {"events": [], "errors": {}}),
+                   mock.patch.dict(server._events_from, {"urls": None}),
+                   mock.patch.object(server, "log")]  # keep the expected warnings out of the test output
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def poll(self, ok, urls=None):
+        cfg = {"calendar": {"ical_urls": urls or [self.URL], "days_ahead": 30}}
+        if ok:
+            resp = mock.MagicMock()
+            resp.__enter__.return_value.read.return_value = self.ics
+            patch = mock.patch.object(server.urllib.request, "urlopen", return_value=resp)
+        else:
+            patch = mock.patch.object(server.urllib.request, "urlopen",
+                                      side_effect=urllib.error.URLError("no network"))
+        with patch:
+            server.poll_calendar(cfg)
+        return [e["title"] for e in server.state["events"]]
+
+    def test_keeps_events_when_offline(self):
+        self.assertEqual(self.poll(ok=True), ["Dentist"])
+        self.assertEqual(self.poll(ok=False), ["Dentist"])
+        self.assertIn("no network", server.state["errors"]["calendar"])
+        self.assertEqual(self.poll(ok=True), ["Dentist"])
+        self.assertNotIn("calendar", server.state["errors"])
+
+    def test_drops_events_that_ended_meanwhile(self):
+        self.poll(ok=True)
+        server.state["events"][0]["end"] = (datetime.now().astimezone() - timedelta(minutes=1)).isoformat()
+        self.assertEqual(self.poll(ok=False), [])
+
+    def test_other_links_dont_keep_old_events(self):
+        self.poll(ok=True)
+        self.assertEqual(self.poll(ok=False, urls=["https://calendar.example/private-other/basic.ics"]), [])
 
 
 class HttpSecurityTests(TempDataDir):

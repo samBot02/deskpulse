@@ -477,14 +477,15 @@ def poll_updates(cfg):
     (as the User-Agent); nothing about you or your settings."""
     if not cfg.get("check_updates", True):
         set_state(update=None)
+        set_error("updates", None)
         return
     try:
         r = http_json(RELEASES_API)
     except urllib.error.HTTPError as e:
-        if e.code == 404:  # no releases published yet
-            set_state(update=None)
-            return
-        raise
+        if e.code != 404:
+            raise
+        r = {}  # 404: no releases published yet
+    set_error("updates", None)
     latest, url = _version_tuple(r.get("tag_name")), str(r.get("html_url") or "")
     if r.get("draft") or r.get("prerelease") or not latest or not url.startswith(RELEASES_PAGE):
         set_state(update=None)
@@ -493,7 +494,6 @@ def poll_updates(cfg):
         set_state(update={"version": ".".join(map(str, latest)), "url": url})
     else:
         set_state(update=None)
-    set_error("updates", None)
 
 
 # ---------------------------------------------------------------------- weather
@@ -554,10 +554,14 @@ def poll_weather(cfg):
 
 
 # --------------------------------------------------------------------- calendar
+_events_from = {"urls": None}  # the calendar links the events on show were read from
+
+
 def poll_calendar(cfg):
     c = cfg["calendar"]
     urls = [u for u in (c.get("ical_urls") or []) if u]
     if not urls:
+        _events_from["urls"] = None
         set_state(events=[])
         return
     try:
@@ -592,9 +596,17 @@ def poll_calendar(cfg):
                                "all_day": all_day, "location": str(ev.get("LOCATION") or "")})
         except Exception as e:
             errs.append(str(e))
-    events.sort(key=lambda x: (x["start"], not x["all_day"]))
-    set_state(events=events[:5])
     set_error("calendar", "; ".join(errs) or None)
+    if len(errs) == len(urls) and _events_from["urls"] == urls:
+        # no calendar could be read (offline, or the PC just woke up): keep showing the events we
+        # already had from these same links instead of a blank card, minus the ones that have ended
+        with lock:
+            state["events"] = [e for e in state.get("events") or []
+                               if datetime.fromisoformat(e["end"]) > now]
+        return
+    events.sort(key=lambda x: (x["start"], not x["all_day"]))
+    _events_from["urls"] = urls
+    set_state(events=events[:5])
 
 
 # ----------------------------------------------------------------------- system
@@ -827,12 +839,37 @@ def edit_notes(action, index=None, text=""):
 
 # ---------------------------------------------------------------------- pollers
 wake = {}
+RETRY_SECONDS = 60  # after a failed poll, try again this soon (then 2, 4, 8 min... up to the normal interval)
+
+
+def next_wait(normal, failures):
+    """Seconds until the next poll. After failures (no network yet at login, Wi-Fi dropped) retry
+    sooner than the normal interval, backing off so a lasting problem isn't hammered."""
+    if failures <= 0:
+        return normal
+    return min(normal, RETRY_SECONDS * 2 ** min(failures - 1, 20))
+
+
+def wait_or_wake(ev, secs, step=30, wall=time.time, mono=time.monotonic):
+    """Wait secs seconds, or until poke() sets ev (returns True then).
+    Windows timeouts don't count time spent asleep, so a plain wait could leave the weather and
+    calendar stale for up to their whole interval after the PC wakes up. Looking at the wall
+    clock every `step` seconds notices the jump and polls straight away. The monotonic clock
+    caps the wait in case the system clock is set back."""
+    start, due = mono(), wall() + secs
+    while True:
+        left = min(secs - (mono() - start), due - wall())
+        if left <= 0:
+            return False
+        if ev.wait(min(step, left)):
+            return True
 
 
 def every(name, seconds_fn, fn):
     ev = wake.setdefault(name, threading.Event())
 
     def run():
+        failures = 0
         while True:
             ev.clear()
             try:
@@ -840,11 +877,13 @@ def every(name, seconds_fn, fn):
             except Exception as e:
                 log.exception("%s poll failed", name)
                 set_error(name, str(e))
+            with lock:  # each poller reports its problems under its own name
+                failures = failures + 1 if name in state["errors"] else 0
             try:
                 secs = max(2, float(seconds_fn()))
             except Exception:
                 secs = 30  # never let a bad setting stop the poller for good
-            ev.wait(secs)   # sleeps, unless poke() wakes it early
+            wait_or_wake(ev, next_wait(secs, failures))
     threading.Thread(target=run, daemon=True).start()
 
 

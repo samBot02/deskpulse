@@ -70,6 +70,7 @@ Open Windows **Settings → Apps → Installed apps**, find **DeskPulse** and cl
 - **"Windows protected your PC" when installing:** click **More info**, then **Run anyway**. The installer isn't code-signed yet.
 - **Gmail says the login was refused:** make sure you used an *app password*, not your normal password, and that IMAP is on.
 - **The calendar shows nothing:** check you copied the *secret* address (it contains `private-`), not the public one. Also try a longer "Look ahead" in settings.
+- **Weather or calendar shows an error right after you turn on your PC:** your internet probably wasn't connected yet. DeskPulse tries again after a minute, and refreshes as soon as your PC wakes from sleep. While it can't reach your calendar, it keeps showing the events it already had.
 - **Something else is wrong:** the log at `%APPDATA%\DeskPulse\deskpulse.log` usually says why. The settings page footer shows its exact location.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
 

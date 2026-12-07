@@ -96,6 +96,7 @@
 <main>
   <header><div class="logo">✦</div><h1>DeskPulse settings</h1></header>
   <p class="lead">Connect your accounts and pick what shows on your wallpaper. Changes appear on the wallpaper within a few seconds.</p>
+  <div class="msg bad" id="configmsg"></div>
 
   <!-- you -->
   <section>
@@ -220,6 +221,7 @@
   <footer>
     <span id="ver"></span> · <a href="/" target="_blank">Preview the wallpaper</a><br>
     Your settings and to-do list are saved in <code id="datadir"></code><br>
+    If something isn't working, the log is at <code id="logpath"></code><br>
     Everything runs on this PC. Gmail and Google Calendar data go straight from Google to your PC.
   </footer>
 </main>
@@ -273,6 +275,8 @@
     $("size").value = lk.size || "normal";
     $("ver").textContent = `${S.app} ${S.version}`;
     $("datadir").textContent = S.data_dir;
+    $("logpath").textContent = S.log_path || "";
+    $("configmsg").textContent = S.errors.config || "";
     if (document.activeElement !== $("name")) $("name").value = S.name || "";
 
     // weather

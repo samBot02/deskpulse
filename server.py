@@ -23,6 +23,8 @@ import email
 import hashlib
 import imaplib
 import json
+import logging
+import logging.handlers
 import os
 import re
 import shutil
@@ -40,11 +42,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import credstore
 
 APP_NAME = "DeskPulse"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+IS_WINDOWS = sys.platform == "win32"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA") or HERE, APP_NAME)
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 NOTES_PATH = os.path.join(DATA_DIR, "notes.txt")
+LOG_PATH = os.path.join(DATA_DIR, "deskpulse.log")
+log = logging.getLogger(APP_NAME)
 WEB_DIR = os.path.join(HERE, "web")
 STARTER_NOTES = """# Your DeskPulse to-do list. Edit it on the wallpaper, or here (one task per line).
 # Start a line with "x " to tick it off. Lines starting with # are ignored.
@@ -104,6 +109,7 @@ lock = threading.Lock()
 def init_data():
     """Create the data folder. Returns True on a brand-new install (no settings yet)."""
     os.makedirs(DATA_DIR, exist_ok=True)
+    setup_logging()
     # older versions kept these next to server.py: move them out of the code folder
     for name in ("config.json", "notes.txt"):
         old, new = os.path.join(HERE, name), os.path.join(DATA_DIR, name)
@@ -120,45 +126,96 @@ def init_data():
     return first_run
 
 
-def load_config():
+def setup_logging():
+    """Log to %APPDATA%/DeskPulse/deskpulse.log (pythonw has no console). Small, rotating."""
+    if log.handlers:
+        return
+    log.setLevel(logging.INFO)
+    try:
+        h = logging.handlers.RotatingFileHandler(LOG_PATH, maxBytes=512_000, backupCount=2, encoding="utf-8")
+    except OSError:
+        return
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+
+
+_last_good_config = None
+
+
+def _merge_config(user):
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    if os.path.exists(CONFIG_PATH):
+    for k, v in (user if isinstance(user, dict) else {}).items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            cfg[k].update(v)
+        else:
+            cfg[k] = v
+    return cfg
+
+
+def load_config():
+    """Settings from config.json merged over the defaults.
+    If the file is broken (e.g. a bad hand edit), keep running on the last good settings
+    (or the defaults) and show the problem, instead of letting every poller die."""
+    global _last_good_config
+    if not os.path.exists(CONFIG_PATH):
+        return _merge_config({})
+    try:
         with open(CONFIG_PATH, encoding="utf-8") as f:
             user = json.load(f)
-        for k, v in user.items():
-            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
-                cfg[k].update(v)
-            else:
-                cfg[k] = v
-    return cfg
+        if not isinstance(user, dict):
+            raise ValueError("the file should hold a JSON object")
+    except (OSError, ValueError) as e:
+        set_error("config", f"config.json can't be read ({e}). Using your last working settings until it's fixed.")
+        return json.loads(json.dumps(_last_good_config)) if _last_good_config else _merge_config({})
+    cfg = _merge_config(user)
+    _last_good_config = cfg
+    set_error("config", None)
+    return json.loads(json.dumps(cfg))
+
+
+# data that comes from the internet; "updated" on the wallpaper means one of these was refreshed
+FETCHED_KEYS = {"gmail", "gmail_preview", "weather", "events"}
 
 
 def set_state(**kw):
     with lock:
         state.update(kw)
-        state["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        if FETCHED_KEYS & kw.keys():
+            state["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def set_error(key, msg):
     with lock:
+        old = state["errors"].get(key)
         if msg:
             state["errors"][key] = msg
         else:
             state["errors"].pop(key, None)
+    if msg != old:  # log changes only, so a problem that repeats every poll isn't logged every time
+        if msg:
+            log.warning("%s: %s", key, msg)
+        elif old:
+            log.info("%s: OK again", key)
+
+
+USER_AGENT = f"{APP_NAME}/{VERSION} (+https://github.com/samBot02/deskpulse)"
 
 
 def http_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "unread-wallpaper"})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode())
 
 
 # ---------------------------------------------------------------- window titles
-user32 = ctypes.windll.user32
-EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+if IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
 
 def window_titles():
+    if not IS_WINDOWS:
+        return []
     titles = []
 
     def cb(hwnd, _):
@@ -227,7 +284,9 @@ def gmail_imap(address, password, g):
             typ, data = m.uid("SEARCH", "UNSEEN")
         uids = data[0].split() if data and data[0] else []
         previews = []
-        for uid in reversed(uids[-int(g.get("previews", 3)):]):
+        n = max(0, min(5, int(g.get("previews", 3))))
+        # careful: uids[-0:] would be *every* uid, so 0 previews needs its own case
+        for uid in reversed(uids[-n:] if n else []):
             typ, msg = m.uid("FETCH", uid, "(X-GM-THRID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
             if typ != "OK" or not msg or not isinstance(msg[0], tuple):
                 continue
@@ -425,7 +484,7 @@ def poll_calendar(cfg):
     events, errs = [], []
     for url in urls:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "unread-wallpaper"})
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=30) as r:
                 cal = icalendar.Calendar.from_ical(r.read())
             for ev in recurring_ical_events.of(cal).between(now - timedelta(days=1), end):
@@ -465,7 +524,7 @@ class MEMORYSTATUSEX(ctypes.Structure):
                 ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
 
 
-k32 = ctypes.windll.kernel32
+k32 = ctypes.windll.kernel32 if IS_WINDOWS else None
 _cpu_prev = None
 
 
@@ -487,6 +546,8 @@ def cpu_percent():
 
 
 def poll_system():
+    if not IS_WINDOWS:
+        return
     ps = SYSTEM_POWER_STATUS()
     k32.GetSystemPowerStatus(ctypes.byref(ps))
     battery = None
@@ -690,8 +751,13 @@ def every(name, seconds_fn, fn):
             try:
                 fn()
             except Exception as e:
+                log.exception("%s poll failed", name)
                 set_error(name, str(e))
-            ev.wait(max(2, seconds_fn()))   # sleeps, unless poke() wakes it early
+            try:
+                secs = max(2, float(seconds_fn()))
+            except Exception:
+                secs = 30  # never let a bad setting stop the poller for good
+            ev.wait(secs)   # sleeps, unless poke() wakes it early
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -726,6 +792,7 @@ def main():
             time.sleep(2)
     threading.Thread(target=media_thread, daemon=True).start()
 
+    log.info("%s %s started on port %s", APP_NAME, VERSION, port)
     print(f"{APP_NAME} running at http://127.0.0.1:{port}  (settings: /settings)")
     if open_settings:  # brand-new install, or launched from the Start menu
         threading.Timer(1.0, lambda: os.startfile(settings_url)).start()
@@ -745,8 +812,9 @@ def get_settings():
         gmail_err = state["errors"].get("gmail")
         weather_err = state["errors"].get("weather")
         cal_err = state["errors"].get("calendar")
+        config_err = state["errors"].get("config")
     return {
-        "app": APP_NAME, "version": VERSION, "data_dir": DATA_DIR,
+        "app": APP_NAME, "version": VERSION, "data_dir": DATA_DIR, "log_path": LOG_PATH,
         "name": cfg.get("name", ""),
         "weather": {k: cfg["weather"].get(k) for k in ("city", "place", "units", "latitude", "longitude")},
         "gmail": {"address": cfg["gmail"].get("address") or user or "", "connected": bool(pw),
@@ -756,7 +824,7 @@ def get_settings():
         "widgets": {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS},
         "look": cfg["look"],
         "layout": clean_layout(cfg.get("layout")),
-        "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err},
+        "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err, "config": config_err},
     }
 
 
@@ -871,6 +939,8 @@ def calendar_test(url):
             cal = icalendar.Calendar.from_ical(r.read())
     except urllib.error.HTTPError as e:
         raise ValueError(f"Google said {e.code}. Make sure you copied the secret iCal address.")
+    except urllib.error.URLError as e:
+        raise ValueError(f"Couldn't reach that link ({e.reason}). Check your internet connection and the address.")
     except ValueError:
         raise ValueError("That link didn't return a calendar.")
     return {"name": str(cal.get("X-WR-CALNAME") or "Calendar"), "events": len(cal.walk("VEVENT"))}
@@ -942,7 +1012,8 @@ class Handler(SimpleHTTPRequestHandler):
             data["look"] = cfg["look"]
             data["layout"] = clean_layout(cfg.get("layout"))
             data["page_version"] = int(os.path.getmtime(os.path.join(WEB_DIR, "index.html")))
-            data["calendar_on"] =any(cfg["calendar"].get("ical_urls") or [])
+            data["calendar_on"] = any(cfg["calendar"].get("ical_urls") or [])
+            data["calendar_days"] = cfg["calendar"].get("days_ahead", 30)
             body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -1016,6 +1087,7 @@ class Handler(SimpleHTTPRequestHandler):
                     out = {"ok": True, "gmail": state["gmail"], "gmail_preview": state["gmail_preview"]}
             code = 200
         except Exception as e:
+            log.warning("POST %s failed: %s", self.path, e)
             out, code = {"ok": False, "error": str(e)}, 400
         self._json(out, code)
 

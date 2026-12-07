@@ -859,7 +859,8 @@
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem();
       applyLayout(S.layout);
       applyLook();
-      $("status").textContent = S.updated ? "updated " + S.updated.slice(11, 16) : "";
+      $("status").textContent = (S.updated ? "updated " + S.updated.slice(11, 16) : "") +
+        (S.update ? `${S.updated ? " · " : ""}DeskPulse ${S.update.version} is available (see Settings)` : "");
       $("status").classList.remove("off");
     } catch (e) {
       $("status").textContent = "DeskPulse isn't running – start it from the Start menu";

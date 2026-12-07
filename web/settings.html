@@ -50,6 +50,8 @@
   ol.steps b { color: var(--text); font-weight: 600; }
   a { color: #a99cff; }
   .msg { margin-top: 10px; font-size: 14px; min-height: 1px; }
+  .update { margin: 0 0 18px; padding: 12px 16px; border-radius: 14px; background: rgba(52,211,153,.12); color: var(--ok); font-size: 14px; }
+  .update a { color: inherit; font-weight: 600; }
   .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
   .list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
   .item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
@@ -97,6 +99,7 @@
   <header><div class="logo">✦</div><h1>DeskPulse settings</h1></header>
   <p class="lead">Connect your accounts and pick what shows on your wallpaper. Changes appear on the wallpaper within a few seconds.</p>
   <div class="msg bad" id="configmsg"></div>
+  <div class="update hidden" id="updatebar">✨ <b id="updver"></b> is available. <a id="updlink" target="_blank" rel="noopener">Download it</a> and run the setup; your settings are kept.</div>
 
   <!-- you -->
   <section>
@@ -222,6 +225,7 @@
     <span id="ver"></span> · <a href="/" target="_blank">Preview the wallpaper</a><br>
     Your settings and to-do list are saved in <code id="datadir"></code><br>
     If something isn't working, the log is at <code id="logpath"></code><br>
+    <label><input type="checkbox" id="chkupd"> Check GitHub for new versions twice a day (sends only the version number)</label><br>
     Everything runs on this PC. Gmail and Google Calendar data go straight from Google to your PC.
   </footer>
 </main>
@@ -276,6 +280,10 @@
     $("ver").textContent = `${S.app} ${S.version}`;
     $("datadir").textContent = S.data_dir;
     $("logpath").textContent = S.log_path || "";
+    $("chkupd").checked = S.check_updates !== false;
+    const up = S.update;
+    $("updatebar").classList.toggle("hidden", !up);
+    if (up) { $("updver").textContent = `DeskPulse ${up.version}`; $("updlink").href = up.url; }
     $("configmsg").textContent = S.errors.config || "";
     if (document.activeElement !== $("name")) $("name").value = S.name || "";
 
@@ -317,6 +325,8 @@
         <button class="danger small" data-rmcd="${i}">Remove</button></div>`).join("") ||
       `<div class="s" style="color:var(--faint);font-size:14px">No countdowns yet.</div>`;
   }
+
+  $("chkupd").addEventListener("change", () => save({ check_updates: $("chkupd").checked }));
 
   // ---- customize
   $("widgets").addEventListener("click", e => {

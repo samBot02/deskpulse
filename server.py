@@ -62,6 +62,7 @@ Open Settings (the gear, bottom right) to connect Gmail and your calendar
 DEFAULT_CONFIG = {
     "port": 8765,
     "poll_seconds": 30,
+    "check_updates": True,  # look on GitHub for a newer release twice a day
     "gmail": {"address": "","query": "in:inbox is:unread category:primary", "previews": 3},
     "weather": {"city": "", "units": "celsius"},
     "calendar": {"ical_urls": [], "days_ahead": 30},
@@ -102,7 +103,7 @@ LOOK_CHOICES = {"theme": ("auto", "night", "dawn", "day", "dusk"), "clock": ("au
 
 state = {
     "gmail": None, "gmail_preview": [], "weather": None, "events": [],
-    "system": None, "media": None, "notes": [], "countdowns": [], "name": "",
+    "system": None, "media": None, "update": None, "notes": [], "countdowns": [], "name": "",
     "errors": {}, "updated": None,
 }
 lock = threading.Lock()
@@ -458,6 +459,41 @@ def poll_gmail(cfg):
             m = re.search(r"\((\d+)\)", t)
             n = int(m.group(1)) if m else (n or 0)
     set_state(gmail=n, gmail_preview=[])
+
+
+# ---------------------------------------------------------------------- updates
+RELEASES_API = "https://api.github.com/repos/samBot02/deskpulse/releases/latest"
+RELEASES_PAGE = "https://github.com/samBot02/deskpulse/releases/"
+
+
+def _version_tuple(v):
+    """'v1.10.2' -> (1, 10, 2). Anything that isn't a plain version gives None."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(v or "").strip())
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def poll_updates(cfg):
+    """Note a newer DeskPulse release, if there is one. Only the version number is sent
+    (as the User-Agent); nothing about you or your settings."""
+    if not cfg.get("check_updates", True):
+        set_state(update=None)
+        return
+    try:
+        r = http_json(RELEASES_API)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:  # no releases published yet
+            set_state(update=None)
+            return
+        raise
+    latest, url = _version_tuple(r.get("tag_name")), str(r.get("html_url") or "")
+    if r.get("draft") or r.get("prerelease") or not latest or not url.startswith(RELEASES_PAGE):
+        set_state(update=None)
+        return
+    if latest > _version_tuple(VERSION):
+        set_state(update={"version": ".".join(map(str, latest)), "url": url})
+    else:
+        set_state(update=None)
+    set_error("updates", None)
 
 
 # ---------------------------------------------------------------------- weather
@@ -854,6 +890,7 @@ def main():
     every("gmail", lambda: load_config()["poll_seconds"], lambda: poll_gmail(load_config()))
     every("weather", lambda: 900, lambda: poll_weather(load_config()))
     every("calendar", lambda: 600, lambda: poll_calendar(load_config()))
+    every("updates", lambda: 12 * 3600, lambda: poll_updates(load_config()))
     every("system", lambda: 3, poll_system)
 
     def media_thread():
@@ -887,6 +924,8 @@ def get_settings():
     return {
         "app": APP_NAME, "version": VERSION, "data_dir": DATA_DIR, "log_path": LOG_PATH,
         "name": cfg.get("name", ""),
+        "check_updates": bool(cfg.get("check_updates", True)),
+        "update": state.get("update"),
         "weather": {k: cfg["weather"].get(k) for k in ("city", "place", "units", "latitude", "longitude")},
         "gmail": {"address": cfg["gmail"].get("address") or user or "", "connected": bool(pw),
                   "query": cfg["gmail"].get("query", ""), "previews": cfg["gmail"].get("previews", 3)},
@@ -907,6 +946,9 @@ def save_settings(body):
     changed = set()
 
     def apply(cfg):
+        if "check_updates" in body:
+            cfg["check_updates"] = bool(body["check_updates"])
+            changed.add("updates")
         if "name" in body:
             cfg["name"] = clean_str(body["name"], 40)
         if "layout" in body:

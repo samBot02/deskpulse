@@ -60,7 +60,15 @@ DEFAULT_CONFIG = {
     "calendar": {"ical_urls": [], "days_ahead": 30},
     "countdowns": [],
     "name": "",
+    # which cards show on the wallpaper
+    "widgets": {"clock": True, "quote": True, "weather": True, "countdown": True, "gmail": True,
+                "calendar": True, "media": True, "todo": True, "system": True},
+    # how it looks
+    "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal"},
 }
+WIDGET_KEYS = tuple(DEFAULT_CONFIG["widgets"])
+LOOK_CHOICES = {"theme": ("auto", "night", "dawn", "day", "dusk"), "clock": ("auto", "12", "24"),
+                "size": ("compact", "normal", "large")}
 
 state = {
     "gmail": None, "gmail_preview": [], "weather": None, "events": [],
@@ -509,21 +517,47 @@ async def _media_async():
         upd = upd if isinstance(upd, datetime) else None
     except Exception:
         upd = None
+    title, artist = props.title or "", props.artist or props.album_artist or ""
+    art_key = hashlib.sha1(f"{app_id}|{title}|{artist}".encode()).hexdigest()[:12]
+    if title and art_key != _art["key"]:
+        await _load_art(props, art_key)
+    ctl = info.controls
     return {
-        "title": props.title or "", "artist": props.artist or props.album_artist or "",
+        "title": title, "artist": artist,
         "album": props.album_title or "", "app": app,
         "playing": int(info.playback_status) == 4,
         "position": pos, "length": length,
         "position_at": upd.timestamp() if upd else time.time(),
+        "can_prev": bool(ctl.is_previous_enabled), "can_next": bool(ctl.is_next_enabled),
+        "can_toggle": bool(ctl.is_play_pause_toggle_enabled or ctl.is_play_enabled or ctl.is_pause_enabled),
+        "art": art_key if _art["key"] == art_key and _art["data"] else None,
     }
+
+
+_art = {"key": None, "data": None, "type": "image/png"}
+
+
+async def _load_art(props, key):
+    """Read the album cover Windows has for the current track (kept in memory only)."""
+    _art.update(key=key, data=None)
+    try:
+        from winrt.windows.storage.streams import Buffer, InputStreamOptions
+        if props.thumbnail is None:
+            return
+        stream = await props.thumbnail.open_read_async()
+        size = min(int(stream.size), 5_000_000)
+        buf = Buffer(size)
+        await stream.read_async(buf, size, InputStreamOptions.READ_AHEAD)
+        data = bytes(buf)
+        if data:
+            _art["data"] = data
+            _art["type"] = "image/jpeg" if data[:2] == b"\xff\xd8" else "image/png"
+    except Exception as e:
+        set_error("media_art", str(e))
 
 
 def poll_media(loop):
     if MediaManager is None:
-        # fallback: Spotify's window title is "Artist - Song" while playing
-        for t in window_titles():
-            if " - " in t and "spotify" not in t.lower():
-                pass
         set_state(media=None)
         return
     try:
@@ -532,6 +566,37 @@ def poll_media(loop):
         set_error("media", None)
     except Exception as e:
         set_error("media", str(e))
+
+
+async def _media_cmd(action):
+    mgr = await MediaManager.request_async()
+    s = mgr.get_current_session()
+    if s is None:
+        raise ValueError("Nothing is playing")
+    if action == "toggle":
+        ok = await s.try_toggle_play_pause_async()
+    elif action == "next":
+        ok = await s.try_skip_next_async()
+    elif action == "previous":
+        ok = await s.try_skip_previous_async()
+    else:
+        raise ValueError("unknown action")
+    return ok
+
+
+def media_command(action):
+    """Play/pause, next or previous on whatever Windows says is playing."""
+    if MediaManager is None:
+        raise ValueError("Media controls need: pip install -r requirements.txt")
+    loop = asyncio.new_event_loop()
+    try:
+        ok = loop.run_until_complete(_media_cmd(action))
+        time.sleep(0.35)  # let the player update before reading it back
+        poll_media(loop)
+    finally:
+        loop.close()
+    if not ok:
+        raise ValueError("The player didn't accept that")
 
 
 # ------------------------------------------------------------------- notes etc.
@@ -665,6 +730,8 @@ def get_settings():
                   "query": cfg["gmail"].get("query", ""), "previews": cfg["gmail"].get("previews", 3)},
         "calendar": {"ical_urls": cfg["calendar"].get("ical_urls", []), "days_ahead": cfg["calendar"].get("days_ahead", 30)},
         "countdowns": cfg.get("countdowns", []),
+        "widgets": {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS},
+        "look": cfg["look"],
         "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err},
     }
 
@@ -679,6 +746,18 @@ def save_settings(body):
     def apply(cfg):
         if "name" in body:
             cfg["name"] = clean_str(body["name"], 40)
+        if "widgets" in body:
+            cw = cfg.setdefault("widgets", {})
+            for k, v in (body["widgets"] or {}).items():
+                if k in WIDGET_KEYS:
+                    cw[k] = bool(v)
+        if "look" in body:
+            cl = cfg.setdefault("look", {})
+            for k, v in (body["look"] or {}).items():
+                if k in LOOK_CHOICES and str(v) in LOOK_CHOICES[k]:
+                    cl[k] = str(v)
+                elif k in ("seconds", "aurora", "particles"):
+                    cl[k] = bool(v)
         if "weather" in body:
             w = body["weather"] or {}
             nw = {"city": clean_str(w.get("city"), 120), "units": "fahrenheit" if w.get("units") == "fahrenheit" else "celsius"}
@@ -814,6 +893,17 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._json({"ok": False, "error": str(e)}, 400)
             return
+        if self.path.startswith("/api/media-art"):
+            data = _art["data"]
+            if not data:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", _art["type"])
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path.startswith("/api/"):
             cfg = load_config()
             with lock:
@@ -822,6 +912,8 @@ class Handler(SimpleHTTPRequestHandler):
             data["notes"] = read_notes()
             data["countdowns"] = cfg.get("countdowns", [])
             data["name"] = cfg.get("name", "")
+            data["widgets"] = {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS}
+            data["look"] = cfg["look"]
             data["page_version"] = int(os.path.getmtime(os.path.join(WEB_DIR, "index.html")))
             data["calendar_on"] =any(cfg["calendar"].get("ical_urls") or [])
             body = json.dumps(data).encode()
@@ -839,7 +931,7 @@ class Handler(SimpleHTTPRequestHandler):
         origin = self.headers.get("Origin")
         allowed = {f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"}
         paths = ("/api/notes", "/api/gmail", "/api/calendar", "/api/countdown", "/api/settings",
-                 "/api/gmail-login", "/api/gmail-logout", "/api/calendar-test", "/api/open-settings")
+                 "/api/gmail-login", "/api/gmail-logout", "/api/calendar-test", "/api/open-settings", "/api/media")
         if (not self._host_ok() or self.path not in paths or self.headers.get("X-Wallpaper") != "1"
                 or "application/json" not in (self.headers.get("Content-Type") or "")
                 or (origin and origin not in allowed)):
@@ -861,6 +953,10 @@ class Handler(SimpleHTTPRequestHandler):
             elif self.path == "/api/open-settings":
                 os.startfile(f"http://127.0.0.1:{self.server.server_port}/settings")
                 out = {"ok": True}
+            elif self.path == "/api/media":
+                media_command(str(body.get("action", "")))
+                with lock:
+                    out = {"ok": True, "media": state["media"]}
             elif self.path == "/api/notes":
                 edit_notes(body.get("action"), body.get("index"), body.get("text", ""))
                 out = {"ok": True, "notes": read_notes()}

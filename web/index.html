@@ -156,8 +156,30 @@
   .cdi .n small { font-size: .38em; color: var(--muted); margin-left: 4px; }
   .cdi .l { margin-top: 4px; font-size: clamp(11px, .78vw, 13px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+  /* show / hide + sizes (set from Settings → Customize) */
+  .off { display: none !important; }
+  body[data-size="compact"] main { zoom: .86; }
+  body[data-size="large"] main { zoom: 1.14; }
+
   /* now playing */
   .np { --c: #1ed760; }
+  .npmain { display: flex; gap: 12px; align-items: center; min-width: 0; }
+  .npmain > div:last-child { flex: 1; min-width: 0; }
+  .art { width: clamp(44px, 3.6vw, 62px); aspect-ratio: 1; border-radius: 12px; flex: none; background: rgba(255,255,255,.08) center/cover no-repeat;
+    display: grid; place-items: center; font-size: 22px; color: var(--muted); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .art.has-img { font-size: 0; }
+  .npctl { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 1.1vh; }
+  .npctl button { border: 0; background: none; color: var(--text); cursor: pointer; border-radius: 50%;
+    display: grid; place-items: center; transition: background .2s, transform .15s, opacity .2s; }
+  .npctl button svg { fill: currentColor; }
+  .npctl .sk { width: 32px; height: 32px; opacity: .8; }
+  .npctl .sk svg { width: 16px; height: 16px; }
+  .npctl .pp { width: 40px; height: 40px; background: var(--c); color: #04110a; }
+  .npctl .pp svg { width: 18px; height: 18px; }
+  .npctl button:hover { background: rgba(255,255,255,.12); opacity: 1; }
+  .npctl .pp:hover { background: var(--c); transform: scale(1.08); }
+  .npctl button:active { transform: scale(.92); }
+  .npctl button:disabled { opacity: .25; pointer-events: none; }
   .np .song { font-size: clamp(13px, .95vw, 17px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .np .artist { font-size: clamp(11px, .8vw, 14px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .prog { margin-top: 1.2vh; height: 4px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
@@ -223,9 +245,11 @@
 
   <main>
     <section class="clock">
-      <div class="time" id="time">--:--</div>
-      <div class="date" id="date"></div>
-      <div class="greet" id="greet"></div>
+      <div id="clockbox">
+        <div class="time" id="time">--:--</div>
+        <div class="date" id="date"></div>
+        <div class="greet" id="greet"></div>
+      </div>
       <div class="quote" id="quote"></div>
     </section>
 
@@ -264,10 +288,17 @@
         <div class="card np" id="np" hidden>
           <div class="head"><div class="icon">♪</div><div class="ttl" id="npapp">Now playing</div>
             <div class="eq"><i></i><i></i><i></i><i></i></div></div>
-          <div class="song" id="npsong"></div>
-          <div class="artist" id="npartist"></div>
+          <div class="npmain">
+            <div class="art" id="npart">♪</div>
+            <div><div class="song" id="npsong"></div><div class="artist" id="npartist"></div></div>
+          </div>
           <div class="prog"><div id="npbar"></div></div>
           <div class="ptimes"><span id="nppos"></span><span id="nplen"></span></div>
+          <div class="npctl">
+            <button class="sk" data-media="previous" title="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+            <button class="pp" data-media="toggle" title="Play / pause"><svg viewBox="0 0 24 24" id="ppicon"><path d="M8 5v14l11-7z"/></svg></button>
+            <button class="sk" data-media="next" title="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+          </div>
         </div>
         <div class="card todo" id="todo">
           <div class="head"><div class="icon">✓</div><div class="ttl">To do</div>
@@ -340,14 +371,22 @@
 
   // ---------- clock + theme ----------
   function theme(h) { return h >= 5 && h < 8 ? "dawn" : h >= 8 && h < 17 ? "day" : h >= 17 && h < 20 ? "dusk" : "night"; }
+  const LOOK = { theme: "auto", clock: "auto", seconds: false, aurora: true, particles: true, size: "normal" };
   function tick() {
     const d = new Date(), h = d.getHours();
-    $("time").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const L = { ...LOOK, ...(S.look || {}) };
+    const fmt = { hour: "2-digit", minute: "2-digit" };
+    if (L.seconds) fmt.second = "2-digit";
+    if (L.clock === "12") fmt.hour12 = true; else if (L.clock === "24") fmt.hour12 = false;
+    $("time").textContent = d.toLocaleTimeString([], fmt);
     $("date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
     const name = S.name ? `, ${S.name}` : "";
     $("greet").textContent = (h < 5 ? "Burning the midnight oil" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + name;
-    const t = theme(h);
-    if (!document.body.classList.contains(t)) document.body.className = t;
+    const t = L.theme && L.theme !== "auto" ? L.theme : theme(h);
+    if (!document.body.classList.contains(t)) {
+      document.body.classList.remove("dawn", "day", "dusk", "night");
+      document.body.classList.add(t);
+    }
     if (d.getSeconds() === 0) { setQuote(); renderEvents(); renderCountdowns(); }
     renderMediaTime();
   }
@@ -561,8 +600,34 @@
     $("npapp").textContent = m.playing ? `Now playing · ${m.app}` : `Paused · ${m.app}`;
     $("npsong").textContent = m.title;
     $("npartist").textContent = [m.artist, m.album].filter(Boolean).join(" — ");
+    const art = $("npart"), key = m.art || "";
+    if (art.dataset.k !== key) {
+      art.dataset.k = key;
+      art.style.backgroundImage = key ? `url(/api/media-art?k=${encodeURIComponent(key)})` : "";
+      art.classList.toggle("has-img", !!key);
+    }
+    $("ppicon").innerHTML = m.playing ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+    document.querySelector('[data-media="previous"]').disabled = m.can_prev === false;
+    document.querySelector('[data-media="next"]').disabled = m.can_next === false;
+    document.querySelector('[data-media="toggle"]').disabled = m.can_toggle === false;
     renderMediaTime();
   }
+  document.querySelector(".npctl").addEventListener("click", async e => {
+    const b = e.target.closest("button[data-media]"); if (!b || !S.media) return;
+    const action = b.dataset.media;
+    if (action === "toggle") {     // flip the icon straight away; the player confirms a moment later
+      S.media.playing = !S.media.playing;
+      if (!S.media.playing) S.media.position += Date.now() / 1000 - S.media.position_at;
+      S.media.position_at = Date.now() / 1000;
+      renderMedia();
+    }
+    try {
+      const r = await fetch("/api/media", { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" },
+        body: JSON.stringify({ action }) });
+      const j = await r.json();
+      if (j.ok) { S.media = j.media; renderMedia(); }
+    } catch (err) {}
+  });
   function renderMediaTime() {
     const m = S.media;
     if (!m || !m.length) { if ($("npbar")) { $("npbar").style.width = "0"; $("nppos").textContent = ""; $("nplen").textContent = ""; } return; }
@@ -640,6 +705,31 @@
     fetch("/api/open-settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Wallpaper": "1" }, body: "{}" });
   });
 
+  // ---------- which cards show, and how it looks ----------
+  const WIDGET_EL = { clock: "clockbox", quote: "quote", weather: "weather", countdown: "cd", gmail: "gmail",
+                      calendar: "cal", media: "np", todo: "todo", system: "sys" };
+  let particlesOn = true;
+  function applyLook() {
+    const W = S.widgets || {}, L = { ...LOOK, ...(S.look || {}) };
+    for (const [k, id] of Object.entries(WIDGET_EL)) $(id).classList.toggle("off", W[k] === false);
+    // drop empty columns and let the rest share the width
+    let cols = 0;
+    document.querySelectorAll(".grid > .col").forEach(col => {
+      const visible = [...col.children].some(c => !c.hidden && !c.classList.contains("off"));
+      col.classList.toggle("off", !visible);
+      if (visible) cols++;
+    });
+    const grid = document.querySelector(".grid");
+    grid.style.gridTemplateColumns = `repeat(${Math.max(cols, 1)}, minmax(0, 1fr))`;
+    grid.style.width = `min(${Math.max(cols, 1) * 395}px, 100%)`;
+    document.querySelector(".clock").classList.toggle("off", W.clock === false && W.quote === false);
+    document.body.dataset.size = L.size;
+    document.querySelector(".aurora").classList.toggle("off", !L.aurora);
+    cv.classList.toggle("off", !L.particles);
+    if (L.particles && !particlesOn) { particlesOn = true; draw(); }
+    particlesOn = L.particles;
+  }
+
   // ---------- poll ----------
   async function refresh() {
     try {
@@ -651,6 +741,7 @@
         window.pageVersion = S.page_version;
       }
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem();
+      applyLook();
       $("status").textContent = S.updated ? "updated " + S.updated.slice(11, 16) : "";
       $("status").classList.remove("off");
     } catch (e) {
@@ -678,7 +769,7 @@
       ctx.globalAlpha = .25 + Math.sin(s.tw) * .2 + .2;
       ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fillStyle = "#fff"; ctx.fill();
     }
-    requestAnimationFrame(draw);
+    if (particlesOn) requestAnimationFrame(draw);   // stops using CPU when particles are switched off
   }
   addEventListener("resize", resize); resize(); draw();
 </script>

@@ -65,6 +65,16 @@
   details { margin-top: 14px; }
   summary { cursor: pointer; color: var(--muted); font-size: 14px; }
   .hidden { display: none !important; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .tile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; cursor: pointer; user-select: none;
+    background: rgba(255,255,255,.04); border: 1px solid var(--edge); transition: all .2s; font-size: 14px; }
+  .tile:hover { background: rgba(255,255,255,.08); }
+  .tile .sw { margin-left: auto; width: 32px; height: 18px; border-radius: 99px; background: rgba(255,255,255,.15); position: relative; transition: background .2s; flex: none; }
+  .tile .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  .tile.on { border-color: rgba(139,123,255,.5); background: rgba(139,123,255,.1); }
+  .tile.on .sw { background: var(--accent); }
+  .tile.on .sw::after { transform: translateX(14px); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); opacity: 0; background: #1d1f2a;
     border: 1px solid var(--edge); padding: 10px 18px; border-radius: 12px; transition: all .3s; font-size: 14px; pointer-events: none; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -82,6 +92,30 @@
     <h2><span class="ic" style="background:#8b7bff">👋</span>You</h2>
     <label for="name">Your name (for the greeting)</label>
     <input id="name" placeholder="e.g. Sam" maxlength="40">
+  </section>
+
+  <!-- customize -->
+  <section>
+    <h2><span class="ic" style="background:linear-gradient(135deg,#8b7bff,#f472b6)">🎨</span>Customize</h2>
+    <p class="desc">Choose what shows on your wallpaper and how it looks.</p>
+    <label>Show on wallpaper</label>
+    <div class="tiles" id="widgets"></div>
+    <div class="grid2">
+      <div><label for="theme">Colours</label>
+        <select id="theme">
+          <option value="auto">Change through the day</option>
+          <option value="night">Night (purple)</option>
+          <option value="dawn">Dawn (orange)</option>
+          <option value="day">Day (blue)</option>
+          <option value="dusk">Dusk (red)</option>
+        </select></div>
+      <div><label for="clockfmt">Clock</label>
+        <select id="clockfmt"><option value="auto">Like Windows</option><option value="24">24-hour</option><option value="12">12-hour (AM/PM)</option></select></div>
+      <div><label for="size">Card size</label>
+        <select id="size"><option value="compact">Compact</option><option value="normal">Normal</option><option value="large">Large</option></select></div>
+    </div>
+    <label>Effects</label>
+    <div class="tiles" id="effects"></div>
   </section>
 
   <!-- weather -->
@@ -197,7 +231,18 @@
   }
   function pill(id, text, cls) { const p = $(id); p.textContent = text; p.className = "pill " + (cls || ""); }
 
+  const WIDGETS = [["clock", "🕒 Clock & date"], ["quote", "💬 Daily quote"], ["weather", "☀️ Weather"], ["gmail", "✉️ Gmail"],
+    ["calendar", "📅 Calendar"], ["countdown", "⏳ Countdowns"], ["media", "🎵 Now playing"], ["todo", "✓ To-do list"], ["system", "⚡ Battery & system"]];
+  const EFFECTS = [["aurora", "🌌 Moving colours"], ["particles", "✨ Floating stars"], ["seconds", "⏱️ Show seconds"]];
+  const tile = (k, label, on, kind) => `<div class="tile ${on ? "on" : ""}" data-${kind}="${k}">${label}<span class="sw"></span></div>`;
+
   function render() {
+    const wd = S.widgets || {}, lk = S.look || {};
+    $("widgets").innerHTML = WIDGETS.map(([k, l]) => tile(k, l, wd[k] !== false, "w")).join("");
+    $("effects").innerHTML = EFFECTS.map(([k, l]) => tile(k, l, k === "seconds" ? !!lk[k] : lk[k] !== false, "e")).join("");
+    $("theme").value = lk.theme || "auto";
+    $("clockfmt").value = lk.clock || "auto";
+    $("size").value = lk.size || "normal";
     $("ver").textContent = `${S.app} ${S.version}`;
     $("datadir").textContent = S.data_dir;
     if (document.activeElement !== $("name")) $("name").value = S.name || "";
@@ -240,6 +285,20 @@
         <button class="danger small" data-rmcd="${i}">Remove</button></div>`).join("") ||
       `<div class="s" style="color:var(--faint);font-size:14px">No countdowns yet.</div>`;
   }
+
+  // ---- customize
+  $("widgets").addEventListener("click", e => {
+    const t = e.target.closest("[data-w]"); if (!t) return;
+    t.classList.toggle("on");
+    save({ widgets: { [t.dataset.w]: t.classList.contains("on") } });
+  });
+  $("effects").addEventListener("click", e => {
+    const t = e.target.closest("[data-e]"); if (!t) return;
+    t.classList.toggle("on");
+    save({ look: { [t.dataset.e]: t.classList.contains("on") } });
+  });
+  for (const [id, key] of [["theme", "theme"], ["clockfmt", "clock"], ["size", "size"]])
+    $(id).addEventListener("change", () => save({ look: { [key]: $(id).value } }));
 
   // ---- you
   let nameT;

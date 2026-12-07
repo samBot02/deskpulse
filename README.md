@@ -7,6 +7,9 @@ It's interactive, too. From the desktop you can:
 - ✓ mark emails as read, or ↗ open them in Gmail
 - ⏳ turn any calendar event into a countdown with one click, or ↗ open it in Google Calendar
 - tick off, add and remove to-dos
+- ⏮ ⏯ ⏭ control your music or video, with album art
+
+**Make it yours:** choose which cards show, a fixed colour or colours that change through the day, a 12- or 24-hour clock, card size, and whether the background moves.
 
 Everything runs on your own PC. No accounts, no cloud, no tracking.
 
@@ -40,7 +43,8 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 | **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
 | **Weather** | Type your town and pick it from the list. °C or °F. |
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
-| **Now playing, system stats** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. |
+| **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
+| **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects. |
 
 ## Privacy and security
 

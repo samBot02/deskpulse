@@ -35,7 +35,9 @@ def wait(fn, timeout=5):
     return fn()
 
 
-class PhoneLinkTest(unittest.TestCase):
+class LinkTestCase(unittest.TestCase):
+    """Starts a phone link in a temporary folder; helpers to connect and pair pretend phones."""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.secret = {}
@@ -75,6 +77,8 @@ class PhoneLinkTest(unittest.TestCase):
         self.assertEqual(p.expect("kdeconnect.notification.request")["body"], {"request": True})
         return ts
 
+
+class PhoneLinkTest(LinkTestCase):
     def test_handshake_and_pairing(self):
         p = self.phone()
         self.assertEqual(p.pc_identity["deviceId"], self.link.ident.device_id)

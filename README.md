@@ -20,22 +20,27 @@ Everything runs on your own PC. No accounts, no cloud, no tracking.
 
 ## Install
 
-**Needs:** Windows 10 or 11 and an internet connection for setup.
+**Needs:** Windows 10 or 11 (64-bit). Nothing else: Python and everything DeskPulse needs are built in.
 
-1. Click **Code → Download ZIP** at the top of this page and unzip it anywhere (or `git clone` it).
-2. Double-click **`install.bat`**.
+1. Download **`DeskPulse-Setup.exe`** for the phone edition. Until this edition has its own releases, it's attached to each pull request's **build installer** run: open the pull request, click **Checks** › **build installer**, and download it under **Artifacts**. (The plain DeskPulse without phone features is in the [DeskPulse releases](https://github.com/samBot02/deskpulse/releases/latest).)
+2. Double-click it and click **Install**. No admin rights are needed.
 3. The settings page opens in your browser. Connect Gmail and Google Calendar and pick your city.
 
-The installer handles the rest:
+Windows may show **"Windows protected your PC"** the first time, because the installer isn't code-signed yet. Click **More info**, then **Run anyway**.
 
-- installs **Python 3.12** if you don't have it (via winget)
-- installs the few Python packages DeskPulse needs
-- copies DeskPulse to `%LOCALAPPDATA%\Programs\DeskPulse`
-- adds **DeskPulse** to the Start menu and to Windows startup
-- lets your phone reach DeskPulse through Windows Firewall, on home (private) networks only. Windows asks for permission once.
-- installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
+The installer:
 
-You can delete the unzipped folder afterwards.
+- puts DeskPulse in `%LOCALAPPDATA%\Programs\DeskPulse` and adds it to the Start menu
+- starts DeskPulse the moment you sign in (you can untick this, or switch it at the bottom of the settings page). It uses a Task Scheduler task because Windows holds back apps in the Startup folder for a while after sign-in.
+- installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) if needed (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
+
+To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too.
+
+<details>
+<summary>Install from the source code instead</summary>
+
+Click **Code → Download ZIP**, unzip it and double-click **`install.bat`**. This uses Python on your PC (it installs Python 3.12 with winget if you don't have it) and copies the scripts to `%LOCALAPPDATA%\Programs\DeskPulse`.
+</details>
 
 ## Set up
 
@@ -45,7 +50,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 |---|---|
 | **Gmail** | Create a Google **app password** (the page links straight to it), paste it in and click Connect. Needs 2-Step Verification and IMAP turned on; the page links to both. |
 | **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
-| **Weather** | Type your town and pick it from the list. °C or °F. |
+| **Weather** | Type your town and pick it from the list. °C or °F. Show the next hours, the next 5 days, or both. |
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
 | **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. See [Your phone](#your-phone). |
 | **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
@@ -77,17 +82,18 @@ DeskPulse talks to the **KDE Connect** app on your phone using KDE Connect's ope
 - **Your Gmail app password** is stored in **Windows Credential Manager**, which encrypts it with your Windows account. It's never written to a file. DeskPulse only reads mail headers (sender and subject), and it marks an email as read only when you click ✓.
 - **Your settings and to-do list** are kept in `%APPDATA%\DeskPulse`, never in the app folder.
 - **Only your own PC can use the app:** it listens on `127.0.0.1` only, refuses requests from other websites, and checks the `Host` header so a malicious site can't use DNS tricks to read your data.
-- **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed) and [Open-Meteo](https://open-meteo.com) for the weather in your chosen city.
+- **Network traffic** goes only to Google (Gmail over IMAP, your calendar's iCal feed), [Open-Meteo](https://open-meteo.com) for the weather in your chosen city, and GitHub twice a day to see if a new version of DeskPulse is out (it sends only the version number; you can turn this off at the bottom of the settings page).
 - **Your phone** connects straight to your PC over your own network, never through the internet. The connection is encrypted (TLS), and each side remembers the other's certificate when you pair, so nothing else can pretend to be your phone. A device you haven't paired can only ask to pair, and you have to accept it in Settings. The phone link is off until you turn it on, and then it listens on ports 1714-1764 of your local network (the KDE Connect ports). The installer opens those only for home and work (private) networks. Notifications, texts and contacts are kept in memory and never written to disk or to the log. Files are sent only to the phone you paired (it has to show the certificate saved at pairing), and links from the phone are only opened if they're ordinary web links. Files from the phone that could run programs (like `.exe` or `.bat`) are never opened for you; DeskPulse only shows them in their folder. The link's private key is stored encrypted in `%APPDATA%\DeskPulse`, and its password is in Windows Credential Manager.
 - An app password can be revoked any time at <https://myaccount.google.com/apppasswords>. A calendar's secret address can be reset in Google Calendar.
 
 ## Uninstall
 
-Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks whether to also delete your settings and saved Gmail password. Lively Wallpaper stays installed; remove it from Windows **Settings → Apps** if you don't need it.
+Open Windows **Settings → Apps → Installed apps**, find **DeskPulse** and click **Uninstall**. It asks whether to also delete your settings and saved Gmail password. (If you installed from the source code, double-click `uninstall.bat` in `%LOCALAPPDATA%\Programs\DeskPulse` instead.) Lively Wallpaper stays installed; remove it from Windows **Settings → Apps** if you don't need it.
 
 ## Troubleshooting
 
 - **The wallpaper says "Waiting for DeskPulse to start…"**: open **DeskPulse** from the Start menu.
+- **"Windows protected your PC" when installing:** click **More info**, then **Run anyway**. The installer isn't code-signed yet.
 - **Gmail says the login was refused:** make sure you used an *app password*, not your normal password, and that IMAP is on.
 - **The calendar shows nothing:** check you copied the *secret* address (it contains `private-`), not the public one. Also try a longer "Look ahead" in settings.
 - **My phone doesn't show up in Settings:** both need to be on the same Wi-Fi (guest networks usually keep devices apart), with KDE Connect open on the phone. If Settings says Windows treats your network as **Public**, click **Make it Private** (only for your home Wi-Fi). If it says the firewall isn't letting your phone in, click **Allow it**. You can also tap ⋮ → **Add devices by IP** in the app and type the PC's address that Settings shows.
@@ -95,7 +101,10 @@ Double-click **`uninstall.bat`** in `%LOCALAPPDATA%\Programs\DeskPulse`. It asks
 - **No notifications from the phone:** in the KDE Connect app, open this PC, tap **Notification sync** and give it permission.
 - **No texts on the Phone page:** in the KDE Connect app, open this PC's plugin settings, turn on **SMS** and allow its permissions. Turn on **Contacts** for names instead of numbers.
 - **A file doesn't arrive on the phone:** keep KDE Connect open on the phone until it's done, and check **Share and receive** is on for this PC.
+- **Weather or calendar shows an error right after you turn on your PC:** your internet probably wasn't connected yet. DeskPulse tries again after a minute, and refreshes as soon as your PC wakes from sleep. While it can't reach your calendar, it keeps showing the events it already had.
+- **Something else is wrong:** the log at `%APPDATA%\DeskPulse\deskpulse.log` usually says why. The settings page footer shows its exact location.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
+- **The desktop is plain after Windows restarted itself (e.g. for an update):** Lively sometimes starts before the screen is ready and skips the wallpaper. DeskPulse notices when the wallpaper hasn't loaded a minute after start-up and asks Lively to show it again (a few tries). If it's still plain, open Lively from the tray and click DeskPulse.
 
 ## For developers
 
@@ -107,11 +116,21 @@ web/index.html   the wallpaper
 web/settings.html the settings page
 lively/          tiny Lively Wallpaper project that loads the wallpaper from the backend
 install.ps1      installer, uninstall.ps1 uninstaller
+packaging/       DeskPulse-Setup.exe: Inno Setup script and the helper scripts it runs
+.github/workflows/build.yml  builds DeskPulse.exe (PyInstaller) and the setup, checks the exe starts
 ```
 
 `python -m unittest discover -s tests -t .` tests the phone link against a pretend phone (works on any OS).
 
 Run from source with `start.bat` (or `pythonw server.py --open-settings`) after `pip install -r requirements.txt`. The wallpaper page reloads itself when `web/index.html` changes.
+
+Run the tests with `python -m unittest` from the repo folder. They use a temporary data folder, so they never touch your real settings or accounts, and they also run on GitHub for every pull request.
+
+If something isn't working, look at the log in `%APPDATA%\DeskPulse\deskpulse.log`. The settings page shows where it is.
+
+### Releasing
+
+Bump `VERSION` in `server.py`, commit, then push a matching tag (for example `git tag v1.2.0 && git push origin v1.2.0`). GitHub Actions builds `DeskPulse-Setup.exe` and publishes it as a release. Every pull request also gets the installer as a downloadable build artifact for testing.
 
 ## License
 

@@ -26,6 +26,8 @@ import email
 import hashlib
 import imaplib
 import json
+import logging
+import logging.handlers
 import os
 import queue
 import re
@@ -43,16 +45,22 @@ from datetime import date, datetime, timedelta
 from email.header import decode_header, make_header
 from email.utils import parseaddr
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape as xml_escape
 
 import credstore
 import phone
 
 APP_NAME = "DeskPulse"
-VERSION = "1.0.0"
-HERE = os.path.dirname(os.path.abspath(__file__))
+VERSION = "1.3.0"
+IS_WINDOWS = sys.platform == "win32"
+FROZEN = getattr(sys, "frozen", False)  # running as DeskPulse.exe (built with PyInstaller)
+# where web/ lives: inside the PyInstaller bundle, or next to this file when run from source
+HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(os.environ.get("APPDATA") or HERE, APP_NAME)
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 NOTES_PATH = os.path.join(DATA_DIR, "notes.txt")
+LOG_PATH = os.path.join(DATA_DIR, "deskpulse.log")
+log = logging.getLogger(APP_NAME)
 WEB_DIR = os.path.join(HERE, "web")
 STARTER_NOTES = """# Your DeskPulse to-do list. Edit it on the wallpaper, or here (one task per line).
 # Start a line with "x " to tick it off. Lines starting with # are ignored.
@@ -63,6 +71,7 @@ Open Settings (the gear, bottom right) to connect Gmail and your calendar
 DEFAULT_CONFIG = {
     "port": 8765,
     "poll_seconds": 30,
+    "check_updates": True,  # look on GitHub for a newer release twice a day
     "gmail": {"address": "","query": "in:inbox is:unread category:primary", "previews": 3},
     "weather": {"city": "", "units": "celsius"},
     "calendar": {"ical_urls": [], "days_ahead": 30},
@@ -74,7 +83,8 @@ DEFAULT_CONFIG = {
     "widgets": {"clock": True, "quote": True, "weather": True, "countdown": True, "gmail": True,
                 "calendar": True, "media": True, "todo": True, "system": True, "phone": True},
     # how it looks
-    "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal"},
+    "look": {"theme": "auto", "clock": "auto", "seconds": False, "aurora": True, "particles": True, "size": "normal",
+             "forecast": "both"},
 }
 WIDGET_KEYS = tuple(DEFAULT_CONFIG["widgets"])
 # the movable cards, and the default order: one list per column, top to bottom
@@ -101,11 +111,12 @@ def clean_layout(layout):
             cols[home].append(k)
     return cols
 LOOK_CHOICES = {"theme": ("auto", "night", "dawn", "day", "dusk"), "clock": ("auto", "12", "24"),
-                "size": ("compact", "normal", "large")}
+                "size": ("compact", "normal", "large"),
+                "forecast": ("both", "hours", "days")}  # weather card: next hours, next 5 days, or both
 
 state = {
     "gmail": None, "gmail_preview": [], "weather": None, "events": [],
-    "system": None, "media": None, "notes": [], "countdowns": [], "name": "",
+    "system": None, "media": None, "update": None, "notes": [], "countdowns": [], "name": "",
     "errors": {}, "updated": None,
 }
 lock = threading.Lock()
@@ -114,6 +125,7 @@ lock = threading.Lock()
 def init_data():
     """Create the data folder. Returns True on a brand-new install (no settings yet)."""
     os.makedirs(DATA_DIR, exist_ok=True)
+    setup_logging()
     # older versions kept these next to server.py: move them out of the code folder
     for name in ("config.json", "notes.txt"):
         old, new = os.path.join(HERE, name), os.path.join(DATA_DIR, name)
@@ -124,51 +136,135 @@ def init_data():
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(DEFAULT_CONFIG, f, indent=2)
             f.write("\n")
+    else:
+        keep_old_weather_card()
     if not os.path.exists(NOTES_PATH):
         with open(NOTES_PATH, "w", encoding="utf-8") as f:
             f.write(STARTER_NOTES)
     return first_run
 
 
-def load_config():
+def keep_old_weather_card():
+    """Installs from before the 5-day forecast keep the weather card they had (next hours only),
+    so an update doesn't make the card taller and push other cards off a full screen.
+    They can switch the forecast on in Settings > Weather. New installs show both."""
+    def migrate(cfg):
+        look = cfg.get("look")
+        if not isinstance(look, dict):
+            look = cfg["look"] = {}
+        look.setdefault("forecast", "hours")
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and "forecast" not in (raw.get("look") if isinstance(raw.get("look"), dict) else {}):
+            update_config(migrate)
+            log.info("kept the weather card as it was (forecast: hours)")
+    except (OSError, ValueError):
+        pass  # a broken config.json is reported by load_config(); nothing to migrate then
+
+
+def setup_logging():
+    """Log to %APPDATA%/DeskPulse/deskpulse.log (pythonw has no console). Small, rotating."""
+    if log.handlers:
+        return
+    log.setLevel(logging.INFO)
+    try:
+        h = logging.handlers.RotatingFileHandler(LOG_PATH, maxBytes=512_000, backupCount=2, encoding="utf-8")
+    except OSError:
+        return
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+
+
+_last_good_config = None
+
+
+def _merge_config(user):
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-    if os.path.exists(CONFIG_PATH):
+    for k, v in (user if isinstance(user, dict) else {}).items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            cfg[k].update(v)
+        else:
+            cfg[k] = v
+    return cfg
+
+
+def load_config():
+    """Settings from config.json merged over the defaults.
+    If the file is broken (e.g. a bad hand edit), keep running on the last good settings
+    (or the defaults) and show the problem, instead of letting every poller die."""
+    global _last_good_config
+    if not os.path.exists(CONFIG_PATH):
+        return _merge_config({})
+    try:
         with open(CONFIG_PATH, encoding="utf-8") as f:
             user = json.load(f)
-        for k, v in user.items():
-            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
-                cfg[k].update(v)
-            else:
-                cfg[k] = v
-    return cfg
+        if not isinstance(user, dict):
+            raise ValueError("the file should hold a JSON object")
+    except (OSError, ValueError) as e:
+        set_error("config", f"config.json can't be read ({e}). Using your last working settings until it's fixed.")
+        return json.loads(json.dumps(_last_good_config)) if _last_good_config else _merge_config({})
+    cfg = _merge_config(user)
+    _last_good_config = cfg
+    set_error("config", None)
+    return json.loads(json.dumps(cfg))
+
+
+# data that comes from the internet; "updated" on the wallpaper means one of these was refreshed
+FETCHED_KEYS = {"gmail", "gmail_preview", "weather", "events"}
 
 
 def set_state(**kw):
     with lock:
         state.update(kw)
-        state["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        if FETCHED_KEYS & kw.keys():
+            state["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def set_error(key, msg):
+_offline = set()  # pollers whose last problem was the network: they retry sooner (see every())
+
+
+def is_network_error(e):
+    """No connection, DNS failure, timeout: likely to fix itself soon. An HTTP error answer isn't."""
+    return isinstance(e, OSError) and not isinstance(e, urllib.error.HTTPError)
+
+
+def set_error(key, msg, offline=False):
     with lock:
+        old = state["errors"].get(key)
         if msg:
             state["errors"][key] = msg
         else:
             state["errors"].pop(key, None)
+        if msg and offline:
+            _offline.add(key)
+        else:
+            _offline.discard(key)
+    if msg != old:  # log changes only, so a problem that repeats every poll isn't logged every time
+        if msg:
+            log.warning("%s: %s", key, msg)
+        elif old:
+            log.info("%s: OK again", key)
+
+
+USER_AGENT = f"{APP_NAME}/{VERSION} (+https://github.com/samBot02/deskpulse)"
 
 
 def http_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "unread-wallpaper"})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode())
 
 
 # ---------------------------------------------------------------- window titles
-user32 = ctypes.windll.user32
-EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+if IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
 
 def window_titles():
+    if not IS_WINDOWS:
+        return []
     titles = []
 
     def cb(hwnd, _):
@@ -228,27 +324,78 @@ def _logout(m):
         pass
 
 
+class GmailConnection:
+    """One IMAP connection kept open between polls, instead of a fresh login every 30 seconds
+    (which is ~2,900 logins a day and can get throttled by Google). Reconnects when the
+    connection has dropped or the address or app password changed."""
+
+    def __init__(self):
+        self.m = None
+        self.key = None
+        self.lock = threading.Lock()
+
+    def _usable(self, key):
+        if self.m is None or self.key != key:
+            return False
+        try:
+            if self.m.noop()[0] != "OK":
+                return False
+            self.m.select("INBOX", readonly=True)  # re-select so new mail is seen
+            return True
+        except Exception:
+            return False
+
+    def run(self, address, password, fn):
+        """Call fn(m) with a logged-in, read-only INBOX. Holds the lock, so one user at a time."""
+        key = hashlib.sha256(f"{address}\0{password}".encode()).hexdigest()
+        with self.lock:
+            if not self._usable(key):
+                self._close()
+                self.m = _imap_login(address, password)
+                self.key = key
+                log.info("gmail: connected")
+            try:
+                return fn(self.m)
+            except Exception:
+                self._close()  # don't reuse a connection in an unknown state
+                raise
+
+    def _close(self):
+        if self.m is not None:
+            _logout(self.m)
+        self.m = self.key = None
+
+    def close(self):
+        with self.lock:
+            self._close()
+
+
+gmail_conn = GmailConnection()
+
+
 def gmail_imap(address, password, g):
-    m = _imap_login(address, password)
-    try:
-        q = (g.get("query") or "in:inbox is:unread").replace('"', "")
-        typ, data = m.uid("SEARCH", "X-GM-RAW", f'"{q}"')
-        if typ != "OK":
-            typ, data = m.uid("SEARCH", "UNSEEN")
-        uids = data[0].split() if data and data[0] else []
-        previews = []
-        for uid in reversed(uids[-int(g.get("previews", 3)):]):
-            typ, msg = m.uid("FETCH", uid, "(X-GM-THRID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-            if typ != "OK" or not msg or not isinstance(msg[0], tuple):
-                continue
-            thr = re.search(rb"X-GM-THRID (\d+)", msg[0][0])
-            h = email.message_from_bytes(msg[0][1])
-            name, addr = parseaddr(_dec(h.get("From")))
-            previews.append({"uid": uid.decode(), "thread": format(int(thr.group(1)), "x") if thr else "",
-                             "from": name or addr, "subject": _dec(h.get("Subject")) or "(no subject)"})
-        return len(uids), previews
-    finally:
-        _logout(m)
+    return gmail_conn.run(address, password, lambda m: _gmail_fetch(m, g))
+
+
+def _gmail_fetch(m, g):
+    q = (g.get("query") or "in:inbox is:unread").replace('"', "")
+    typ, data = m.uid("SEARCH", "X-GM-RAW", f'"{q}"')
+    if typ != "OK":
+        typ, data = m.uid("SEARCH", "UNSEEN")
+    uids = data[0].split() if data and data[0] else []
+    previews = []
+    n = max(0, min(5, int(g.get("previews", 3))))
+    # careful: uids[-0:] would be *every* uid, so 0 previews needs its own case
+    for uid in reversed(uids[-n:] if n else []):
+        typ, msg = m.uid("FETCH", uid, "(X-GM-THRID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+        if typ != "OK" or not msg or not isinstance(msg[0], tuple):
+            continue
+        thr = re.search(rb"X-GM-THRID (\d+)", msg[0][0])
+        h = email.message_from_bytes(msg[0][1])
+        name, addr = parseaddr(_dec(h.get("From")))
+        previews.append({"uid": uid.decode(), "thread": format(int(thr.group(1)), "x") if thr else "",
+                         "from": name or addr, "subject": _dec(h.get("Subject")) or "(no subject)"})
+    return len(uids), previews
 
 
 def _preview(uid):
@@ -350,7 +497,7 @@ def poll_gmail(cfg):
             set_error("gmail", None)
             return
         except Exception as e:
-            set_error("gmail", f"IMAP: {e}")
+            set_error("gmail", f"IMAP: {e}", offline=is_network_error(e))
     # fallback: an open Gmail tab's title, e.g. "Inbox (12) - you@gmail.com - Gmail"
     n = None
     for t in window_titles():
@@ -358,6 +505,41 @@ def poll_gmail(cfg):
             m = re.search(r"\((\d+)\)", t)
             n = int(m.group(1)) if m else (n or 0)
     set_state(gmail=n, gmail_preview=[])
+
+
+# ---------------------------------------------------------------------- updates
+RELEASES_API = "https://api.github.com/repos/samBot02/deskpulse/releases/latest"
+RELEASES_PAGE = "https://github.com/samBot02/deskpulse/releases/"
+
+
+def _version_tuple(v):
+    """'v1.10.2' -> (1, 10, 2). Anything that isn't a plain version gives None."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(v or "").strip())
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def poll_updates(cfg):
+    """Note a newer DeskPulse release, if there is one. Only the version number is sent
+    (as the User-Agent); nothing about you or your settings."""
+    if not cfg.get("check_updates", True):
+        set_state(update=None)
+        set_error("updates", None)
+        return
+    try:
+        r = http_json(RELEASES_API)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        r = {}  # 404: no releases published yet
+    set_error("updates", None)
+    latest, url = _version_tuple(r.get("tag_name")), str(r.get("html_url") or "")
+    if r.get("draft") or r.get("prerelease") or not latest or not url.startswith(RELEASES_PAGE):
+        set_state(update=None)
+        return
+    if latest > _version_tuple(VERSION):
+        set_state(update={"version": ".".join(map(str, latest)), "url": url})
+    else:
+        set_state(update=None)
 
 
 # ---------------------------------------------------------------------- weather
@@ -391,7 +573,7 @@ def poll_weather(cfg):
         unit = "fahrenheit" if str(w.get("units", "")).lower().startswith("f") else "celsius"
         d = http_json(
             "https://api.open-meteo.com/v1/forecast?"
-            f"latitude={lat}&longitude={lon}&timezone=auto&forecast_days=2&temperature_unit={unit}"
+            f"latitude={lat}&longitude={lon}&timezone=auto&forecast_days=6&temperature_unit={unit}"
             "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m"
             "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset"
             "&hourly=temperature_2m,weather_code,precipitation_probability"
@@ -402,6 +584,15 @@ def poll_weather(cfg):
         hours = [{"time": hourly["time"][i][11:16], "temp": round(hourly["temperature_2m"][i]),
                   "code": hourly["weather_code"][i], "rain": hourly["precipitation_probability"][i]}
                  for i in range(start + 1, min(start + 16, len(hourly["time"])), 3)]
+        # the next 5 days (index 0 is today, already shown as H/L above); stop at a day with
+        # missing data rather than skip it, so the row never jumps from Wednesday to Friday
+        days = []
+        for i in range(1, min(6, len(daily["time"]))):
+            code, hi, lo = daily["weather_code"][i], daily["temperature_2m_max"][i], daily["temperature_2m_min"][i]
+            if None in (code, hi, lo):
+                break
+            days.append({"date": daily["time"][i], "code": code, "text": WMO.get(code, ""),
+                         "high": round(hi), "low": round(lo), "rain": daily["precipitation_probability_max"][i]})
         set_state(weather={
             "place": place, "unit": "°F" if unit == "fahrenheit" else "°C",
             "temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
@@ -410,18 +601,22 @@ def poll_weather(cfg):
             "high": round(daily["temperature_2m_max"][0]), "low": round(daily["temperature_2m_min"][0]),
             "rain": daily["precipitation_probability_max"][0],
             "sunrise": daily["sunrise"][0][11:16], "sunset": daily["sunset"][0][11:16],
-            "hours": hours,
+            "hours": hours, "days": days,
         })
         set_error("weather", None)
     except Exception as e:
-        set_error("weather", str(e))
+        set_error("weather", str(e), offline=is_network_error(e))
 
 
 # --------------------------------------------------------------------- calendar
+_events_from = {"key": None}  # the calendar settings the events on show were read with
+
+
 def poll_calendar(cfg):
     c = cfg["calendar"]
     urls = [u for u in (c.get("ical_urls") or []) if u]
     if not urls:
+        _events_from["key"] = None
         set_state(events=[])
         return
     try:
@@ -432,10 +627,10 @@ def poll_calendar(cfg):
         return
     now = datetime.now().astimezone()
     end = now + timedelta(days=int(c.get("days_ahead", 7)))
-    events, errs = [], []
+    events, errs, net_errs = [], [], 0
     for url in urls:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "unread-wallpaper"})
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=30) as r:
                 cal = icalendar.Calendar.from_ical(r.read())
             for ev in recurring_ical_events.of(cal).between(now - timedelta(days=1), end):
@@ -456,9 +651,19 @@ def poll_calendar(cfg):
                                "all_day": all_day, "location": str(ev.get("LOCATION") or "")})
         except Exception as e:
             errs.append(str(e))
+            net_errs += is_network_error(e)
+    set_error("calendar", "; ".join(errs) or None, offline=net_errs > 0)
+    key = [urls, c.get("days_ahead")]
+    if net_errs == len(urls) and _events_from["key"] == key:
+        # no calendar could be reached (offline, or the PC just woke up): keep showing the events
+        # we already had with these same settings instead of a blank card, minus ones that ended
+        with lock:
+            state["events"] = [e for e in state.get("events") or []
+                               if datetime.fromisoformat(e["end"]) > now]
+        return
     events.sort(key=lambda x: (x["start"], not x["all_day"]))
+    _events_from["key"] = key
     set_state(events=events[:5])
-    set_error("calendar", "; ".join(errs) or None)
 
 
 # ----------------------------------------------------------------------- system
@@ -475,7 +680,7 @@ class MEMORYSTATUSEX(ctypes.Structure):
                 ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
 
 
-k32 = ctypes.windll.kernel32
+k32 = ctypes.windll.kernel32 if IS_WINDOWS else None
 _cpu_prev = None
 
 
@@ -497,6 +702,8 @@ def cpu_percent():
 
 
 def poll_system():
+    if not IS_WINDOWS:
+        return
     ps = SYSTEM_POWER_STATUS()
     k32.GetSystemPowerStatus(ctypes.byref(ps))
     battery = None
@@ -746,7 +953,7 @@ def phone_fix(kind, index=None):
             raise ValueError("That network isn't connected any more")
         script = f"Set-NetConnectionProfile -InterfaceIndex {idx} -NetworkCategory Private"
     elif kind == "firewall":
-        script = firewall_script(os.path.join(os.path.dirname(sys.executable), "pythonw.exe"))
+        script = firewall_script(autostart_command()[0])     # DeskPulse.exe, or pythonw.exe from source
     else:
         raise ValueError("unknown fix")
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
@@ -1198,19 +1405,53 @@ def edit_notes(action, index=None, text=""):
 
 # ---------------------------------------------------------------------- pollers
 wake = {}
+RETRY_SECONDS = 60  # when the network failed, try again this soon (then 2, 4, 8 min... up to the normal interval)
+
+
+def next_wait(normal, failures):
+    """Seconds until the next poll. After network failures (no Wi-Fi yet at login, connection
+    dropped) retry sooner than the normal interval, backing off so a long outage isn't hammered.
+    Other problems (wrong password, city not found) wait the normal interval."""
+    if failures <= 0:
+        return normal
+    return min(normal, RETRY_SECONDS * 2 ** min(failures - 1, 20))
+
+
+def wait_or_wake(ev, secs, step=30, wall=time.time, mono=time.monotonic):
+    """Wait secs seconds, or until poke() sets ev (returns True then).
+    Windows timeouts don't count time spent asleep, so a plain wait could leave the weather and
+    calendar stale for up to their whole interval after the PC wakes up. Looking at the wall
+    clock every `step` seconds notices the jump and polls straight away (a clock set forward
+    does the same, which is harmless). The monotonic clock caps the wait in case the system
+    clock is set back."""
+    start, due = mono(), wall() + secs
+    while True:
+        left = min(secs - (mono() - start), due - wall())
+        if left <= 0:
+            return False
+        if ev.wait(min(step, left)):
+            return True
 
 
 def every(name, seconds_fn, fn):
     ev = wake.setdefault(name, threading.Event())
 
     def run():
+        failures = 0
         while True:
             ev.clear()
             try:
                 fn()
             except Exception as e:
-                set_error(name, str(e))
-            ev.wait(max(2, seconds_fn()))   # sleeps, unless poke() wakes it early
+                log.exception("%s poll failed", name)
+                set_error(name, str(e), offline=is_network_error(e))
+            with lock:  # each poller reports its problems under its own name
+                failures = failures + 1 if name in _offline else 0
+            try:
+                secs = max(2, float(seconds_fn()))
+            except Exception:
+                secs = 30  # never let a bad setting stop the poller for good
+            wait_or_wake(ev, next_wait(secs, failures))
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -1220,10 +1461,304 @@ def poke(*names):
             wake[n].set()
 
 
+# ------------------------------------------------------------ start at sign-in
+# DeskPulse starts from a Task Scheduler task that runs the moment you sign in. Windows holds
+# back apps in the Startup folder (and the Run key) for a while after sign-in, so the wallpaper
+# used to sit on "Waiting for DeskPulse to start..." for half a minute or more.
+# A normal (non-admin) user may create such a task, as long as it runs as them and only for
+# their own sign-in. If Windows refuses anyway, a Startup-folder shortcut is used instead.
+AUTOSTART_TASK = "DeskPulse"
+AUTOSTART_ARG = "--at-sign-in"  # tells the log that the sign-in task started it
+CREATE_NO_WINDOW = 0x08000000
+
+
+def startup_folder():
+    return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+
+
+def startup_shortcut():
+    return os.path.join(startup_folder(), f"{APP_NAME}.lnk")
+
+
+def run_hidden(args, timeout=30, env=None):
+    """Run a Windows command without flashing a console window. Returns (exit code, output)."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout, env=env,
+                           creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    except (OSError, subprocess.SubprocessError) as e:
+        return -1, str(e)
+    return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+
+def autostart_command():
+    """(program, arguments, working folder) that starts this copy of DeskPulse."""
+    if FROZEN:
+        exe = os.path.abspath(sys.executable)
+        return exe, AUTOSTART_ARG, os.path.dirname(exe)
+    pyw = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "pythonw.exe")
+    if not os.path.exists(pyw):
+        pyw = sys.executable
+    script = os.path.abspath(__file__)
+    return pyw, f'"{script}" {AUTOSTART_ARG}', os.path.dirname(script)
+
+
+def current_user_id():
+    """The signed-in user's SID (falls back to DOMAIN\\name)."""
+    code, out = run_hidden(["whoami", "/user", "/fo", "csv", "/nh"])
+    m = re.search(r'"(S-1-[0-9-]+)"', out) if code == 0 else None
+    if m:
+        return m.group(1)
+    return f'{os.environ.get("USERDOMAIN", "")}\\{os.environ.get("USERNAME", "")}'.lstrip("\\")
+
+
+def autostart_task_xml(user, command, arguments, workdir):
+    """Task Scheduler definition: start DeskPulse when `user` signs in, as that user, with no delay.
+    Unlike the defaults, it also runs on battery, never times out and runs at normal priority."""
+    e = xml_escape
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>{APP_NAME}</Author>
+    <Description>Starts {APP_NAME} (the live wallpaper) as soon as you sign in.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{e(user)}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{e(user)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>"{e(command)}"</Command>
+      <Arguments>{e(arguments)}</Arguments>
+      <WorkingDirectory>{e(workdir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def autostart_task_on():
+    """True if the sign-in task exists and is enabled (the user can switch it off in Task Scheduler)."""
+    code, out = run_hidden(["schtasks", "/Query", "/TN", AUTOSTART_TASK, "/XML"])
+    if code != 0:
+        return False
+    settings = re.search(r"<Settings>(.*?)</Settings>", out, re.S)
+    return not (settings and re.search(r"<Enabled>\s*false\s*</Enabled>", settings.group(1), re.I))
+
+
+_autostart_cache = {"at": None, "on": None}
+
+
+def autostart_state():
+    """None where it doesn't apply (not Windows), else whether DeskPulse starts at sign-in.
+    Cached for a minute: the settings page asks every few seconds."""
+    if not IS_WINDOWS:
+        return None
+    now = time.monotonic()
+    if _autostart_cache["at"] is None or now - _autostart_cache["at"] > 60:
+        _autostart_cache.update(at=now, on=autostart_task_on() or os.path.exists(startup_shortcut()))
+    return _autostart_cache["on"]
+
+
+def _make_startup_shortcut(command, arguments, workdir):
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DP_LNK); "
+          "$s.TargetPath = $env:DP_EXE; $s.Arguments = $env:DP_ARGS; $s.WorkingDirectory = $env:DP_DIR; "
+          "$s.Description = 'Starts DeskPulse when you sign in'; $s.Save()")
+    env = dict(os.environ, DP_LNK=startup_shortcut(), DP_EXE=command, DP_ARGS=arguments, DP_DIR=workdir)
+    os.makedirs(startup_folder(), exist_ok=True)
+    code, out = run_hidden(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-Command", ps], env=env)
+    if code != 0 or not os.path.exists(startup_shortcut()):
+        log.warning("couldn't add the Startup shortcut either: %s", out[:300])
+        return False
+    return True
+
+
+def set_autostart(on):
+    """Start DeskPulse at sign-in (on=True) or not. Returns True if that's now the case."""
+    if not IS_WINDOWS:
+        return False
+    _autostart_cache["at"] = None
+    if not on:
+        code, out = run_hidden(["schtasks", "/Delete", "/TN", AUTOSTART_TASK, "/F"])
+        try:
+            os.remove(startup_shortcut())
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log.warning("couldn't remove the Startup shortcut: %s", e)
+        gone = not autostart_task_on() and not os.path.exists(startup_shortcut())
+        if gone:
+            log.info("start at sign-in: off")
+        else:
+            log.warning("start at sign-in: couldn't switch it off (%s)", out[:300])
+        return gone
+    command, arguments, workdir = autostart_command()
+    fd, path = tempfile.mkstemp(suffix=".xml", prefix="deskpulse-task-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-16") as f:  # schtasks wants UTF-16
+            f.write(autostart_task_xml(current_user_id(), command, arguments, workdir))
+        code, out = run_hidden(["schtasks", "/Create", "/TN", AUTOSTART_TASK, "/XML", path, "/F"])
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if code == 0:
+        try:  # the task replaces the slower shortcut (an old one would just start a second copy that quits)
+            os.remove(startup_shortcut())
+        except OSError:
+            pass
+        log.info("start at sign-in: on (Task Scheduler task)")
+        return True
+    log.warning("Windows didn't allow the sign-in task (%s); using a Startup shortcut instead", out[:300])
+    ok = _make_startup_shortcut(command, arguments, workdir)
+    if ok:
+        log.info("start at sign-in: on (Startup shortcut)")
+    return ok
+
+
+# ----------------------------------------------------------- wallpaper check
+# Lively sometimes skips the wallpaper when it starts before the screen is ready (its log says
+# "Screen missing"), e.g. when Windows restarts itself for an update. The desktop then stays
+# plain although DeskPulse is running. So if the wallpaper page hasn't been in touch a while
+# after start-up, and Lively still has DeskPulse as the wallpaper of the main screen, DeskPulse
+# asks Lively to show it again. A few tries at most; it stops once the page is in touch.
+WALLPAPER_TRIES = (60, 180, 600)  # seconds after start-up
+_wallpaper_seen = threading.Event()  # set when the wallpaper page (or Lively's waiting page) asks for data
+LIVELY_TITLES = ("DeskPulse", "Unread Wallpaper")  # the wallpaper's name in Lively, now and before the rename
+
+
+def lively_data_dir():
+    return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lively Wallpaper")
+
+
+def find_lively():
+    for base in (os.environ.get("ProgramFiles"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+        if base:
+            exe = os.path.join(base, "Lively Wallpaper", "Lively.exe")
+            if os.path.isfile(exe):
+                return exe
+    return None
+
+
+def lively_running():
+    code, out = run_hidden(["tasklist", "/FI", "IMAGENAME eq Lively.exe", "/FO", "CSV", "/NH"])
+    return code == 0 and '"lively.exe"' in out.lower()
+
+
+def lively_deskpulse_folder(data_dir=None):
+    """The DeskPulse wallpaper's folder if Lively has it as the wallpaper of the main screen, else None."""
+    data_dir = data_dir or lively_data_dir()
+    try:
+        with open(os.path.join(data_dir, "WallpaperLayout.json"), encoding="utf-8-sig") as f:
+            layout = json.load(f)
+    except (OSError, ValueError):
+        return None
+    for item in layout if isinstance(layout, list) else []:
+        if not isinstance(item, dict):
+            continue
+        folder, screen = item.get("LivelyInfoPath"), item.get("LivelyScreen")
+        if not isinstance(folder, str) or not isinstance(screen, dict) or screen.get("IsPrimary") is not True:
+            continue
+        try:
+            with open(os.path.join(folder, "LivelyInfo.json"), encoding="utf-8-sig") as f:
+                title = json.load(f).get("Title")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if title in LIVELY_TITLES:
+            return folder
+    return None
+
+
+def reshow_wallpaper():
+    """Ask Lively to show the DeskPulse wallpaper again. Returns True if it was asked."""
+    exe, folder = find_lively(), lively_deskpulse_folder()
+    if not exe or not folder or not lively_running():
+        return False  # no Lively, another wallpaper chosen, or Lively closed (then it's not ours to start)
+    log.info("the wallpaper hasn't loaded since start-up; asking Lively to show it again")
+    # Lively.exe hands the command to the running Lively and exits; don't wait for it
+    subprocess.Popen([exe, "setwp", "--file", folder], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    return True
+
+
+def watch_wallpaper(tries=WALLPAPER_TRIES, seen=_wallpaper_seen):
+    start = time.monotonic()
+    for at in tries:
+        if seen.wait(max(0, start + at - time.monotonic())):
+            return  # the wallpaper is showing
+        try:
+            reshow_wallpaper()
+        except Exception:
+            log.exception("wallpaper check failed")
+
+
+def self_test():
+    """DeskPulse.exe --self-test: exit 0 if the bundled pieces load (used by the release build)."""
+    import icalendar  # noqa: F401
+    import recurring_ical_events  # noqa: F401
+    assert os.path.exists(os.path.join(WEB_DIR, "index.html")), "web/index.html missing"
+    assert os.path.exists(os.path.join(WEB_DIR, "settings.html")), "web/settings.html missing"
+    assert os.path.exists(os.path.join(WEB_DIR, "phone.html")), "web/phone.html missing"
+    if sys.platform == "win32":
+        assert MediaManager is not None, "media controls (winrt) missing"
+    # the phone link: certificates (cryptography), finding the PC on the network (zeroconf, ifaddr)
+    import ifaddr  # noqa: F401
+    import zeroconf  # noqa: F401
+    with tempfile.TemporaryDirectory() as tmp:
+        secret = {}
+        ident = phone.Identity(tmp, lambda: secret.get("pw"), lambda v: secret.__setitem__("pw", v))
+        ident.load()
+        ident.context(server=True)
+    return 0
+
+
 def main():
     if "--send-to-phone" in sys.argv:
         send_to_phone(sys.argv[sys.argv.index("--send-to-phone") + 1:])
         return
+    if "--self-test" in sys.argv:
+        try:
+            sys.exit(self_test())
+        except Exception:  # no console in the exe: leave the reason in a file for the build to show
+            import traceback
+            with open(os.path.join(tempfile.gettempdir(), "deskpulse-selftest.txt"), "w", encoding="utf-8") as f:
+                traceback.print_exc(file=f)
+            sys.exit(1)
+    if "--autostart" in sys.argv:  # the installers: DeskPulse.exe --autostart on|off
+        os.makedirs(DATA_DIR, exist_ok=True)
+        setup_logging()
+        i = sys.argv.index("--autostart")
+        on = (sys.argv[i + 1:] or ["on"])[0] != "off"
+        sys.exit(0 if set_autostart(on) else 1)
     first_run = init_data()
     cfg = load_config()
     port = int(cfg["port"])
@@ -1231,14 +1766,16 @@ def main():
     open_settings = "--open-settings" in sys.argv or first_run
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    except OSError:
-        # already running (e.g. started at login): just open the settings page if asked
+    except OSError as e:
+        # already running (e.g. started at sign-in): just open the settings page if asked
+        log.info("not starting a second copy: port %s is in use (%s)", port, e)
         if "--open-settings" in sys.argv:
             os.startfile(settings_url)
         return
     every("gmail", lambda: load_config()["poll_seconds"], lambda: poll_gmail(load_config()))
     every("weather", lambda: 900, lambda: poll_weather(load_config()))
     every("calendar", lambda: 600, lambda: poll_calendar(load_config()))
+    every("updates", lambda: 12 * 3600, lambda: poll_updates(load_config()))
     every("system", lambda: 3, poll_system)
 
     global phone_link, clipboard
@@ -1260,6 +1797,9 @@ def main():
             time.sleep(2)
     threading.Thread(target=media_thread, daemon=True).start()
 
+    log.info("%s %s started on port %s%s", APP_NAME, VERSION, port, " at sign-in" if AUTOSTART_ARG in sys.argv else "")
+    if IS_WINDOWS:
+        threading.Thread(target=watch_wallpaper, daemon=True).start()
     print(f"{APP_NAME} running at http://127.0.0.1:{port}  (settings: /settings)")
     if open_settings:  # brand-new install, or launched from the Start menu
         threading.Timer(1.0, lambda: os.startfile(settings_url)).start()
@@ -1279,9 +1819,13 @@ def get_settings():
         gmail_err = state["errors"].get("gmail")
         weather_err = state["errors"].get("weather")
         cal_err = state["errors"].get("calendar")
+        config_err = state["errors"].get("config")
     return {
-        "app": APP_NAME, "version": VERSION, "data_dir": DATA_DIR,
+        "app": APP_NAME, "version": VERSION, "data_dir": DATA_DIR, "log_path": LOG_PATH,
         "name": cfg.get("name", ""),
+        "check_updates": bool(cfg.get("check_updates", True)),
+        "autostart": autostart_state(),
+        "update": state.get("update"),
         "weather": {k: cfg["weather"].get(k) for k in ("city", "place", "units", "latitude", "longitude")},
         "gmail": {"address": cfg["gmail"].get("address") or user or "", "connected": bool(pw),
                   "query": cfg["gmail"].get("query", ""), "previews": cfg["gmail"].get("previews", 3)},
@@ -1291,7 +1835,7 @@ def get_settings():
         "look": cfg["look"],
         "layout": clean_layout(cfg.get("layout")),
         "phone": phone_settings(cfg),
-        "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err},
+        "errors": {"gmail": gmail_err, "weather": weather_err, "calendar": cal_err, "config": config_err},
     }
 
 
@@ -1301,8 +1845,15 @@ def save_settings(body):
         return " ".join(str(v or "").split())[:n]
 
     changed = set()
+    if "autostart" in body and IS_WINDOWS:  # a Windows setting, not part of config.json
+        on = bool(body["autostart"])
+        if on != autostart_state() and not set_autostart(on):
+            raise ValueError("Windows didn't allow that change. The log has the details.")
 
     def apply(cfg):
+        if "check_updates" in body:
+            cfg["check_updates"] = bool(body["check_updates"])
+            changed.add("updates")
         if "name" in body:
             cfg["name"] = clean_str(body["name"], 40)
         if "layout" in body:
@@ -1389,6 +1940,7 @@ def gmail_login(address, password):
 
 def gmail_logout():
     credstore.delete()
+    gmail_conn.close()
     set_state(gmail=None, gmail_preview=[])
     poke("gmail")
 
@@ -1406,6 +1958,8 @@ def calendar_test(url):
             cal = icalendar.Calendar.from_ical(r.read())
     except urllib.error.HTTPError as e:
         raise ValueError(f"Google said {e.code}. Make sure you copied the secret iCal address.")
+    except urllib.error.URLError as e:
+        raise ValueError(f"Couldn't reach that link ({e.reason}). Check your internet connection and the address.")
     except ValueError:
         raise ValueError("That link didn't return a calendar.")
     return {"name": str(cal.get("X-WR-CALNAME") or "Calendar"), "events": len(cal.walk("VEVENT"))}
@@ -1442,6 +1996,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._host_ok():
             self.send_error(403)
             return
+        if self.path in ("/", "/index.html", "/api/state"):
+            _wallpaper_seen.set()  # the wallpaper (or Lively's waiting page) is showing
         if self.path in ("/settings", "/settings/"):
             self.path = "/settings.html"
         if self.path in ("/phone", "/phone/"):
@@ -1504,6 +2060,7 @@ class Handler(SimpleHTTPRequestHandler):
             data["page_version"] = int(os.path.getmtime(os.path.join(WEB_DIR, "index.html")))
             data["calendar_on"] = any(cfg["calendar"].get("ical_urls") or [])
             data["phone"] = phone_state(cfg)
+            data["calendar_days"] = cfg["calendar"].get("days_ahead", 30)
             body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -1588,6 +2145,7 @@ class Handler(SimpleHTTPRequestHandler):
                     out = {"ok": True, "gmail": state["gmail"], "gmail_preview": state["gmail_preview"]}
             code = 200
         except Exception as e:
+            log.warning("POST %s failed: %s", self.path, e)
             out, code = {"ok": False, "error": str(e)}, 400
         self._json(out, code)
 

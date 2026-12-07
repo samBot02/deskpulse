@@ -6,6 +6,7 @@ Control Panel → Credential Manager → Windows Credentials.
 
 import ctypes
 import ctypes.wintypes as wt
+import sys
 
 TARGET = "DeskPulse:gmail"
 OLD_TARGETS = ("UnreadWallpaper:gmail",)  # names used by earlier versions
@@ -31,17 +32,22 @@ class CREDENTIAL(ctypes.Structure):
     ]
 
 
-_adv = ctypes.WinDLL("advapi32", use_last_error=True)
-_adv.CredReadW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.POINTER(ctypes.POINTER(CREDENTIAL))]
-_adv.CredReadW.restype = wt.BOOL
-_adv.CredWriteW.argtypes = [ctypes.POINTER(CREDENTIAL), wt.DWORD]
-_adv.CredWriteW.restype = wt.BOOL
-_adv.CredDeleteW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD]
-_adv.CredDeleteW.restype = wt.BOOL
-_adv.CredFree.argtypes = [ctypes.c_void_p]
+if sys.platform == "win32":
+    _adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    _adv.CredReadW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.POINTER(ctypes.POINTER(CREDENTIAL))]
+    _adv.CredReadW.restype = wt.BOOL
+    _adv.CredWriteW.argtypes = [ctypes.POINTER(CREDENTIAL), wt.DWORD]
+    _adv.CredWriteW.restype = wt.BOOL
+    _adv.CredDeleteW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD]
+    _adv.CredDeleteW.restype = wt.BOOL
+    _adv.CredFree.argtypes = [ctypes.c_void_p]
+else:  # lets the server be imported (e.g. by the tests) on other systems; nothing is stored there
+    _adv = None
 
 
 def save(username, secret, target=TARGET, comment="Gmail app password for DeskPulse"):
+    if _adv is None:
+        raise OSError("Windows Credential Manager is only available on Windows")
     blob = secret.encode("utf-16-le")
     buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
     c = CREDENTIAL()
@@ -70,6 +76,8 @@ def load(target=TARGET):
 
 
 def _load(target):
+    if _adv is None:
+        return None, None
     p = ctypes.POINTER(CREDENTIAL)()
     if not _adv.CredReadW(target, CRED_TYPE_GENERIC, 0, ctypes.byref(p)):
         err = ctypes.get_last_error()
@@ -85,6 +93,8 @@ def _load(target):
 
 
 def delete(target=TARGET):
+    if _adv is None:
+        return
     if not _adv.CredDeleteW(target, CRED_TYPE_GENERIC, 0):
         err = ctypes.get_last_error()
         if err != ERROR_NOT_FOUND:

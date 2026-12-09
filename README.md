@@ -16,6 +16,8 @@ It's interactive, too. From the desktop you can:
 
 Everything runs on your own PC. No accounts, no cloud, no tracking.
 
+**Light on your PC:** the moving background is drawn 20 times a second (10 on battery), and everything stops while the wallpaper is covered: when a window fills the screen, Lively pauses the wallpaper and DeskPulse pauses its animations and live checks with it. Calendars are only read again when they change, and downloads are compressed.
+
 ---
 
 ## Install
@@ -102,6 +104,7 @@ Open Windows **Settings → Apps → Installed apps**, find **DeskPulse** and cl
 - **No texts on the Phone page:** in the KDE Connect app, open this PC's plugin settings, turn on **SMS** and allow its permissions. Turn on **Contacts** for names instead of numbers.
 - **A file doesn't arrive on the phone:** keep KDE Connect open on the phone until it's done, and check **Share and receive** is on for this PC.
 - **Weather or calendar shows an error right after you turn on your PC:** your internet probably wasn't connected yet. DeskPulse tries again after a minute, and refreshes as soon as your PC wakes from sleep. While it can't reach your calendar, it keeps showing the events it already had.
+- **The wallpaper uses too much of my PC (fan, battery):** turn off **Moving colours** and **Floating stars** in Settings → Customize, which leaves almost nothing to draw. In Lively's **Settings → Performance** you can also pause the wallpaper while other apps are open or the PC is on battery; DeskPulse goes quiet whenever Lively pauses it.
 - **Something else is wrong:** the log at `%APPDATA%\DeskPulse\deskpulse.log` usually says why. The settings page footer shows its exact location.
 - **The wallpaper isn't showing:** open Lively Wallpaper, click **+ Add wallpaper**, paste `http://127.0.0.1:8765` and set it.
 - **The desktop is plain after Windows restarted itself (e.g. for an update):** Lively sometimes starts before the screen is ready and skips the wallpaper. DeskPulse notices when the wallpaper hasn't loaded a minute after start-up and asks Lively to show it again (a few tries). If it's still plain, open Lively from the tray and click DeskPulse.

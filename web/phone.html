@@ -588,7 +588,9 @@
 
   route();
   load();
-  setInterval(load, 2000);
+  // only while the page can be seen: a forgotten tab in the background doesn't keep asking
+  setInterval(() => { if (!document.hidden) load(); }, 2000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 })();
 </script>
 </body>

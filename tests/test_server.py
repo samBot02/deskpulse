@@ -4,6 +4,7 @@ They use a temporary data folder and never touch your real settings, Gmail, cale
 The Windows-only parts (system stats, Credential Manager, media) are skipped on other systems.
 """
 
+import gzip
 import http.client
 import itertools
 import json
@@ -191,6 +192,8 @@ class FakeImap:
         return "OK", [b""]
 
     def select(self, mailbox, readonly=False):
+        if not self.alive:
+            raise OSError("connection dropped")
         return "OK", [str(len(self.uids)).encode()]
 
     def uid(self, cmd, *args):
@@ -228,6 +231,21 @@ class GmailTests(unittest.TestCase):
         self.assertEqual(count, 50)
         self.assertEqual(shown, [])
         self.assertEqual(fake.fetched, [])
+
+    def test_shown_emails_arent_downloaded_again(self):
+        fake = FakeImap(5)
+        g = {"query": "is:unread", "previews": 3}
+        first = server._gmail_fetch(fake, g)
+        self.assertEqual(fake.fetched, [b"5", b"4", b"3"])
+        self.assertEqual(server._gmail_fetch(fake, g), first)        # nothing new: no downloads
+        self.assertEqual(len(fake.fetched), 3)
+        fake.uids.append(b"6")                                       # a new email: only that one
+        count, shown = server._gmail_fetch(fake, g)
+        self.assertEqual((count, [p["uid"] for p in shown]), (6, ["6", "5", "4"]))
+        self.assertEqual(fake.fetched[3:], [b"6"])
+        self.assertEqual(shown[1]["subject"], "Hello 5")
+        shown[1]["subject"] = "changed by someone"                   # callers get copies
+        self.assertEqual(server._gmail_fetch(fake, g)[1][1]["subject"], "Hello 5")
 
 
 class GmailConnectionTests(unittest.TestCase):
@@ -437,9 +455,51 @@ class PollTimingTests(unittest.TestCase):
         # e.g. a wrong Gmail password: retrying sooner would only hammer the account
         self.assertEqual(self.run_poller(["wrong password", "wrong password"]), [900, 900])
 
+    def test_same_failure_logged_once(self):
+        name, calls, done = "test-log-once", [], threading.Event()
 
-class CalendarOfflineTests(unittest.TestCase):
-    """Losing the network shouldn't blank the calendar card."""
+        def fn():
+            calls.append(1)
+            raise RuntimeError("boom" if len(calls) < 4 else "bang")
+
+        def fake_wait(ev, secs):
+            if len(calls) >= 5:
+                done.set()
+                raise SystemExit
+        self.addCleanup(lambda: (server.set_error(name, None), server.wake.pop(name, None)))
+        with mock.patch.object(server, "wait_or_wake", side_effect=fake_wait), mock.patch.object(server, "log") as log:
+            server.every(name, lambda: 3, fn)
+            self.assertTrue(done.wait(5))
+        self.assertEqual(log.exception.call_count, 2)  # "boom" once, then "bang" once
+
+
+class WatchedTests(unittest.TestCase):
+    """The system and media cards are only read often while the wallpaper is asking for them."""
+
+    def setUp(self):
+        for p in (mock.patch.dict(server._wallpaper_asked, {"at": None}), mock.patch.object(server, "poke")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_watched_while_asking(self):
+        self.assertFalse(server.wallpaper_watched())
+        server.wallpaper_asking()
+        self.assertTrue(server.wallpaper_watched())
+        server._wallpaper_asked["at"] -= server.WATCHED_SECONDS + 1
+        self.assertFalse(server.wallpaper_watched())
+
+    def test_fresh_numbers_when_it_comes_back(self):
+        server.wallpaper_asking()
+        server.poke.assert_called_once_with("system", "media")
+        server.wallpaper_asking()                                   # still watching: no extra reads
+        self.assertEqual(server.poke.call_count, 1)
+        server._wallpaper_asked["at"] -= server.WATCHED_SECONDS + 1
+        server.wallpaper_asking()
+        self.assertEqual(server.poke.call_count, 2)
+
+
+class CalendarTestCase(unittest.TestCase):
+    """A one-event calendar, and the calendar poller's state reset around each test."""
 
     URL = "https://calendar.example/private-test/basic.ics"
 
@@ -457,6 +517,7 @@ class CalendarOfflineTests(unittest.TestCase):
                     "SUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode()
         patches = [mock.patch.dict(server.state, {"events": [], "errors": {}}),
                    mock.patch.dict(server._events_from, {"key": None}),
+                   mock.patch.dict(server._ical_cache, clear=True),
                    mock.patch.object(server, "_offline", set()),
                    mock.patch.object(server, "log")]  # keep the expected warnings out of the test output
         for p in patches:
@@ -475,6 +536,10 @@ class CalendarOfflineTests(unittest.TestCase):
         with patch:
             server.poll_calendar(cfg)
         return [e["title"] for e in server.state["events"]]
+
+
+class CalendarOfflineTests(CalendarTestCase):
+    """Losing the network shouldn't blank the calendar card."""
 
     def test_keeps_events_when_offline(self):
         self.assertEqual(self.poll(ok=True), ["Dentist"])
@@ -502,6 +567,98 @@ class CalendarOfflineTests(unittest.TestCase):
         gone = urllib.error.HTTPError(self.URL, 404, "Not Found", None, None)
         self.assertEqual(self.poll(ok=False, error=gone), [])
         self.assertIn("404", server.state["errors"]["calendar"])
+
+
+class CalendarCacheTests(CalendarTestCase):
+    """An unchanged calendar isn't read again (big ones take seconds of CPU), nor downloaded when the server
+    says it hasn't changed."""
+
+    def answer(self, body, headers=None, gzipped=False):
+        resp = mock.MagicMock()
+        h = dict(headers or {})
+        if gzipped:
+            body, h["Content-Encoding"] = gzip.compress(body), "gzip"
+        resp.__enter__.return_value.read.return_value = body
+        resp.__enter__.return_value.headers = h
+        return resp
+
+    def run_polls(self, answers, days=30):
+        """Poll once per answer (a response or an exception); returns the requests made and the reads done."""
+        reads, requests = [], []
+        real = server._ical_events
+
+        def counting(data, start, end):
+            reads.append(data)
+            return real(data, start, end)
+
+        def urlopen(req, timeout=None):
+            requests.append(req)
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        with mock.patch.object(server.urllib.request, "urlopen", side_effect=urlopen), \
+                mock.patch.object(server, "_ical_events", side_effect=counting):
+            for _ in range(len(answers)):
+                server.poll_calendar({"calendar": {"ical_urls": [self.URL], "days_ahead": days}})
+                self.assertEqual([e["title"] for e in server.state["events"]], ["Dentist"])
+        return requests, reads
+
+    def test_same_calendar_read_once(self):
+        # Google stamps every download with the time it was made (DTSTAMP): that alone isn't a change
+        later = self.ics.replace(b"DTSTAMP:", b"DTSTAMP:2", 1)
+        _, reads = self.run_polls([self.answer(self.ics), self.answer(later), self.answer(self.ics, gzipped=True)])
+        self.assertEqual(len(reads), 1)
+
+    def test_changed_calendar_read_again(self):
+        moved = self.ics.replace(b"SUMMARY:Dentist", b"SUMMARY:Dentist\r\nLOCATION:High St")
+        _, reads = self.run_polls([self.answer(self.ics), self.answer(moved)])
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(server.state["events"][0]["location"], "High St")
+
+    def test_not_modified(self):
+        unchanged = urllib.error.HTTPError(self.URL, 304, "Not Modified", None, None)
+        requests, reads = self.run_polls([self.answer(self.ics, {"ETag": '"v1"', "Last-Modified": "Wed, 09 Dec 2026 10:00:00 GMT"}),
+                                          unchanged])
+        self.assertEqual(len(reads), 1)
+        self.assertIsNone(requests[0].get_header("If-none-match"))
+        self.assertEqual(requests[1].get_header("If-none-match"), '"v1"')
+        self.assertEqual(requests[1].get_header("If-modified-since"), "Wed, 09 Dec 2026 10:00:00 GMT")
+        self.assertEqual(requests[1].get_header("Accept-encoding"), "gzip")
+
+    def test_read_again_after_a_while_and_for_other_settings(self):
+        _, reads = self.run_polls([self.answer(self.ics), self.answer(self.ics)])
+        self.assertEqual(len(reads), 1)
+        server._ical_cache[self.URL]["at"] -= server.ICAL_REUSE        # half a day later
+        _, reads = self.run_polls([self.answer(self.ics)])
+        self.assertEqual(len(reads), 1)
+        _, reads = self.run_polls([self.answer(self.ics)], days=7)    # another look-ahead
+        self.assertEqual(len(reads), 1)
+
+    def test_removed_links_are_forgotten(self):
+        self.run_polls([self.answer(self.ics)])
+        server.poll_calendar({"calendar": {"ical_urls": [], "days_ahead": 30}})
+        self.assertEqual(server._ical_cache, {})
+
+
+class DownloadTests(unittest.TestCase):
+    def get(self, body, headers):
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = body
+        resp.__enter__.return_value.headers = headers
+        with mock.patch.object(server.urllib.request, "urlopen", return_value=resp) as u:
+            data = server.http_get("https://example.com/x")[0]
+        return data, u.call_args[0][0]
+
+    def test_gzip(self):
+        data, req = self.get(gzip.compress(b'{"a": 1}'), {"Content-Encoding": "gzip"})
+        self.assertEqual(data, b'{"a": 1}')
+        self.assertEqual(req.get_header("Accept-encoding"), "gzip")
+        self.assertEqual(self.get(b"plain", {})[0], b"plain")
+
+    def test_too_big_to_unpack(self):
+        with mock.patch.object(server, "DOWNLOAD_MAX", 1000), self.assertRaises(ValueError):
+            self.get(gzip.compress(b"x" * 5000), {"Content-Encoding": "gzip"})
 
 
 class HttpSecurityTests(TempDataDir):
@@ -571,12 +728,14 @@ class HttpSecurityTests(TempDataDir):
 
     def test_wallpaper_page_counts_as_showing(self):
         seen = threading.Event()
-        with mock.patch.object(server, "_wallpaper_seen", seen):
+        with mock.patch.object(server, "_wallpaper_seen", seen), mock.patch.dict(server._wallpaper_asked, {"at": None}):
             self.request("GET", "/settings")
             self.request("GET", "/api/state", headers={"Host": "evil.example:80"})
             self.assertFalse(seen.is_set())
+            self.assertFalse(server.wallpaper_watched())
             self.request("GET", "/api/state")
             self.assertTrue(seen.is_set())
+            self.assertTrue(server.wallpaper_watched())
 
 
 TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}

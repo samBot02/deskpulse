@@ -27,18 +27,9 @@
     font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; user-select: none;
     transition: background 4s ease; }
 
-  /* ---------- animated aurora ---------- */
-  .aurora { position: fixed; inset: -20%; filter: blur(90px) saturate(140%); opacity: .55; }
-  .blob { position: absolute; border-radius: 50%; mix-blend-mode: screen; animation: drift 38s ease-in-out infinite alternate; transition: background 4s; }
-  .b1 { width: 55vw; height: 55vw; left: 0%;  top: 5%;  background: radial-gradient(circle, var(--c1) 0%, transparent 65%); }
-  .b2 { width: 50vw; height: 50vw; left: 55%; top: 30%; background: radial-gradient(circle, var(--c2) 0%, transparent 65%); animation-duration: 46s; animation-delay: -12s; }
-  .b3 { width: 45vw; height: 45vw; left: 25%; top: 60%; background: radial-gradient(circle, var(--c3) 0%, transparent 65%); animation-duration: 52s; animation-delay: -25s; }
-  @keyframes drift {
-    0%   { transform: translate(0,0) scale(1); }
-    50%  { transform: translate(8vw,-6vh) scale(1.15); }
-    100% { transform: translate(-6vw,7vh) scale(.92); }
-  }
-  canvas#stars { position: fixed; inset: 0; }
+  /* ---------- animated aurora + drifting particles (drawn by the script at the bottom) ---------- */
+  canvas#aurora { position: fixed; inset: 0; width: 100%; height: 100%; opacity: .55; }
+  canvas#stars { position: fixed; inset: 0; width: 100%; height: 100%; }
   .grain { position: fixed; inset: 0; opacity: .06; pointer-events: none;
     background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
 
@@ -76,8 +67,14 @@
   .icon svg { width: 18px; height: 18px; }
   .ttl { font-size: clamp(12px, .85vw, 15px); font-weight: 600; letter-spacing: .02em; }
   .sub { margin-left: auto; font-size: clamp(11px, .75vw, 13px); color: var(--faint); }
-  .dot { margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--c); opacity: 0; }
-  .card.has .dot { opacity: 1; animation: pulse 2s ease-out infinite; }
+  /* The unread dot's ripple (and the music bars further down) are moved by the script, in the same frames as
+     the background (see "everything that moves"). Anything that changes on screen makes the browser redo the
+     frosted-glass blur behind every card, so a CSS animation running at the screen's 60-144 Hz next to it
+     used to cost as much as the whole background. */
+  .dot { position: relative; margin-left: auto; width: 9px; height: 9px; border-radius: 50%; background: var(--c); opacity: 0; }
+  .dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--c);
+    transform: scale(var(--s, 1)); opacity: var(--o, 0); }
+  .card.has .dot { opacity: 1; }
   @keyframes pulse { 0%{box-shadow:0 0 0 0 color-mix(in srgb, var(--c) 70%, transparent)} 100%{box-shadow:0 0 0 14px transparent} }
   .hint { font-size: clamp(11px, .78vw, 13px); color: var(--faint); line-height: 1.45; }
   .hint code { color: var(--muted); }
@@ -225,11 +222,12 @@
   .banner { position: fixed; top: 18px; left: 50%; z-index: 25; display: flex; align-items: center; gap: 14px; min-width: 320px;
     padding: 12px 14px 12px 12px; border-radius: 20px; background: rgba(18,20,28,.86); border: 1px solid var(--glass-edge);
     backdrop-filter: blur(24px); box-shadow: 0 20px 60px rgba(0,0,0,.5); transform: translate(-50%, -150%); opacity: 0;
-    transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .3s; }
-  .banner.show { transform: translate(-50%, 0); opacity: 1; }
+    visibility: hidden; transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .3s, visibility 0s .45s; }
+  /* hidden banners are really gone (not just see-through): nothing to draw, and they can't catch clicks */
+  .banner.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition-delay: 0s; }
   .cav { width: 46px; height: 46px; flex: none; border-radius: 50%; background: #3ddc84 center/cover; display: grid; place-items: center;
     font-size: 20px; color: #04110a; font-weight: 700; }
-  .callbar.ringing .cav { animation: callpulse 1.4s ease-out infinite; }
+  .callbar.show.ringing .cav { animation: callpulse 1.4s ease-out infinite; }
   @keyframes callpulse { 0%{box-shadow:0 0 0 0 rgba(61,220,132,.6)} 100%{box-shadow:0 0 0 16px transparent} }
   .callbar.missed .cav { background-color: #f87171; }
   .ctx { flex: 1; min-width: 0; }
@@ -241,7 +239,8 @@
   .cx { background: none !important; color: var(--muted); font-size: 18px !important; padding: 4px 8px !important; }
   .findpc { top: 50%; transform: translate(-50%, -40%) scale(.9); padding: 22px 24px; gap: 18px; }
   .findpc.show { transform: translate(-50%, -50%) scale(1); }
-  .fring { font-size: 40px; animation: shake .5s ease-in-out infinite alternate; }
+  .fring { font-size: 40px; }
+  .findpc.show .fring { animation: shake .5s ease-in-out infinite alternate; }   /* only while it shows */
   @keyframes shake { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
   .findpc b { display: block; font-size: 18px; }
   .findpc span { font-size: 13px; color: var(--muted); }
@@ -296,13 +295,10 @@
   .np .song { font-size: clamp(13px, .95vw, 17px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .np .artist { font-size: clamp(11px, .8vw, 14px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .prog { margin-top: 1.2vh; height: 4px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
-  .prog div { height: 100%; width: 0; background: var(--c); border-radius: 3px; transition: width 1s linear; }
+  .prog div { height: 100%; width: 0; background: var(--c); border-radius: 3px; }
   .ptimes { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
   .eq { display: flex; gap: 2px; align-items: flex-end; height: 14px; margin-left: auto; }
-  .eq i { width: 3px; background: var(--c); border-radius: 1px; height: 30%; }
-  .np.playing .eq i { animation: eq 1s ease-in-out infinite alternate; }
-  .eq i:nth-child(2) { animation-delay: -.4s !important; } .eq i:nth-child(3) { animation-delay: -.7s !important; } .eq i:nth-child(4) { animation-delay: -.2s !important; }
-  @keyframes eq { 0% { height: 20%; } 100% { height: 100%; } }
+  .eq i { width: 3px; height: 100%; background: var(--c); border-radius: 1px; transform: scaleY(var(--s, .3)); transform-origin: bottom; }
 
   /* todo */
   .todo { --c: #a78bfa; }
@@ -337,7 +333,7 @@
   .stat { text-align: center; }
   .stat { min-width: 0; }
   .ring { --p: 0; --rc: var(--c); width: min(100%, clamp(42px, 3.4vw, 60px)); aspect-ratio: 1; margin: 0 auto; border-radius: 50%; display: grid; place-items: center;
-    background: conic-gradient(var(--rc) calc(var(--p) * 1%), rgba(255,255,255,.09) 0); transition: --p 1s; position: relative; }
+    background: conic-gradient(var(--rc) calc(var(--p) * 1%), rgba(255,255,255,.09) 0); transition: --p .6s steps(4); position: relative; }
   .ring::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: color-mix(in srgb, var(--bg) 85%, #222); }
   .ring span { position: relative; z-index: 1; font-size: clamp(10px, .78vw, 13px); font-variant-numeric: tabular-nums; }
   .stat .k { margin-top: 5px; font-size: 11px; color: var(--muted); }
@@ -349,10 +345,12 @@
   .gear:hover { background: rgba(255,255,255,.16); color: #fff; transform: rotate(60deg); }
   .hint a, .linkbtn { color: var(--accent); cursor: pointer; text-decoration: underline; background: none; border: 0; font: inherit; padding: 0; }
   .status.off { color: #ff8a80; }
+  /* nothing moves while the wallpaper can't be seen (Lively says it's paused, or the page is hidden) */
+  body.paused *, body.paused *::before, body.paused *::after { animation-play-state: paused !important; }
 </style>
 </head>
 <body class="night">
-  <div class="aurora"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+  <canvas id="aurora"></canvas>
   <canvas id="stars"></canvas>
   <div class="grain"></div>
 
@@ -460,6 +458,10 @@
 <script>
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  // change the page only when something really changed: every change on screen makes the browser redraw
+  // the whole wallpaper, frosted-glass blur behind every card included
+  function setText(el, text) { if (typeof el === "string") el = $(el); text = String(text); if (el.textContent !== text) el.textContent = text; }
+  function setStyle(el, prop, value) { if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value); }
   let S = {};
 
   // ---------- quotes (one per day) ----------
@@ -499,7 +501,8 @@
   function setQuote() {
     const d = new Date(), day = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
     const [q, a] = QUOTES[day % QUOTES.length];
-    $("quote").innerHTML = `“${esc(q)}” <span>— ${esc(a)}</span>`;
+    const html = `“${esc(q)}” <span>— ${esc(a)}</span>`;
+    if (setQuote.html !== html) $("quote").innerHTML = setQuote.html = html;
   }
 
   // ---------- clock + theme ----------
@@ -511,14 +514,15 @@
     const fmt = { hour: "2-digit", minute: "2-digit" };
     if (L.seconds) fmt.second = "2-digit";
     if (L.clock === "12") fmt.hour12 = true; else if (L.clock === "24") fmt.hour12 = false;
-    $("time").textContent = d.toLocaleTimeString([], fmt);
-    $("date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+    setText("time", d.toLocaleTimeString([], fmt));
+    setText("date", d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }));
     const name = S.name ? `, ${S.name}` : "";
-    $("greet").textContent = (h < 5 ? "Burning the midnight oil" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + name;
+    setText("greet", (h < 5 ? "Burning the midnight oil" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + name);
     const t = L.theme && L.theme !== "auto" ? L.theme : theme(h);
     if (!document.body.classList.contains(t)) {
       document.body.classList.remove("dawn", "day", "dusk", "night");
       document.body.classList.add(t);
+      auroraColors();
     }
     // once a minute (checked by minute, so a late timer tick can't skip it)
     const minute = Math.floor(d / 6e4);
@@ -552,15 +556,15 @@
     if (mailBusy && !force) return;
     const card = $("gmail"), n = S.gmail;
     if (n == null) {
-      $("gcount").textContent = "–"; card.classList.remove("has");
-      $("glabel").textContent = "unread emails";
+      setText("gcount", "–"); card.classList.remove("has");
+      setText("glabel", "unread emails");
       if (mailKey !== "none") $("mails").innerHTML = `<div class="hint">Connect Gmail in <button class="linkbtn" data-settings>Settings</button></div>`;
       mailKey = "none";
       return;
     }
     if (lastMail !== n) { animateTo($("gcount"), n); if (lastMail !== undefined && n > lastMail) bump(card); lastMail = n; }
     card.classList.toggle("has", n > 0);
-    $("glabel").textContent = n === 0 ? "Inbox zero ✨" : n === 1 ? "unread email" : "unread emails";
+    setText("glabel", n === 0 ? "Inbox zero ✨" : n === 1 ? "unread email" : "unread emails");
     const list = S.gmail_preview || [];
     const key = JSON.stringify(list);
     if (key === mailKey) return;              // nothing changed: leave the DOM alone (no flicker)
@@ -585,6 +589,7 @@
     } catch (e) {}
     mailBusy = false;
     renderGmail(true);
+    startBackground();
   }
   $("mails").addEventListener("click", e => {
     const row = e.target.closest(".mail");
@@ -744,19 +749,24 @@
     if (!m) return;
     $("np").classList.toggle("playing", m.playing);
     $("np").classList.toggle("has", m.playing);
-    $("npapp").textContent = m.playing ? `Now playing · ${m.app}` : `Paused · ${m.app}`;
-    $("npsong").textContent = m.title;
-    $("npartist").textContent = [m.artist, m.album].filter(Boolean).join(" — ");
+    setText("npapp", m.playing ? `Now playing · ${m.app}` : `Paused · ${m.app}`);
+    setText("npsong", m.title);
+    setText("npartist", [m.artist, m.album].filter(Boolean).join(" — "));
     const art = $("npart"), key = m.art || "";
     if (art.dataset.k !== key) {
       art.dataset.k = key;
       art.style.backgroundImage = key ? `url(/api/media-art?k=${encodeURIComponent(key)})` : "";
       art.classList.toggle("has-img", !!key);
     }
-    $("ppicon").innerHTML = m.playing ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
-    document.querySelector('[data-media="previous"]').disabled = m.can_prev === false;
-    document.querySelector('[data-media="next"]').disabled = m.can_next === false;
-    document.querySelector('[data-media="toggle"]').disabled = m.can_toggle === false;
+    const icon = m.playing ? "pause" : "play";
+    if ($("ppicon").dataset.k !== icon) {
+      $("ppicon").dataset.k = icon;
+      $("ppicon").innerHTML = m.playing ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+    }
+    for (const [btn, off] of [["previous", m.can_prev === false], ["next", m.can_next === false], ["toggle", m.can_toggle === false]]) {
+      const b = document.querySelector(`[data-media="${btn}"]`);
+      if (b.disabled !== off) b.disabled = off;
+    }
     renderMediaTime();
   }
   document.querySelector(".npctl").addEventListener("click", async e => {
@@ -774,14 +784,15 @@
       const j = await r.json();
       if (j.ok) { S.media = j.media; renderMedia(); }
     } catch (err) {}
+    startBackground();
   });
   function renderMediaTime() {
     const m = S.media;
-    if (!m || !m.length) { if ($("npbar")) { $("npbar").style.width = "0"; $("nppos").textContent = ""; $("nplen").textContent = ""; } return; }
+    if (!m || !m.length) { setStyle($("npbar"), "width", "0%"); setText("nppos", ""); setText("nplen", ""); return; }
     let pos = m.position + (m.playing ? Date.now() / 1000 - m.position_at : 0);
     pos = Math.min(Math.max(pos, 0), m.length);
-    $("npbar").style.width = (100 * pos / m.length) + "%";
-    $("nppos").textContent = mmss(pos); $("nplen").textContent = mmss(m.length);
+    setStyle($("npbar"), "width", (100 * Math.floor(pos) / m.length).toFixed(2) + "%");   // moves once a second
+    setText("nppos", mmss(pos)); setText("nplen", mmss(m.length));
   }
 
   // ---------- notes ----------
@@ -793,7 +804,7 @@
     if (key === notesKey && !force) return;   // don't redraw (and lose hover) when nothing changed
     notesKey = key;
     const left = n.filter(x => !x.done).length, done = n.length - left;
-    $("todocount").textContent = !n.length ? "" : left ? `${left} left` : "all done 🎉";
+    setText("todocount", !n.length ? "" : left ? `${left} left` : "all done 🎉");
     $("cleardone").hidden = !done;
     $("todos").innerHTML = n.length ? n.map((x, i) =>
       `<li class="${x.done ? "done" : ""}" data-i="${i}"><span class="box">✓</span><span class="txt">${esc(x.text)}</span>` +
@@ -828,9 +839,10 @@
 
   // ---------- system ----------
   function ring(id, pct, txt, color) {
-    const r = $(id); r.style.setProperty("--p", pct ?? 0);
-    if (color) r.style.setProperty("--rc", color); else r.style.removeProperty("--rc");
-    r.querySelector("span").textContent = txt;
+    const r = $(id);
+    setStyle(r, "--p", String(pct ?? 0));
+    if (color) setStyle(r, "--rc", color); else if (r.style.getPropertyValue("--rc")) r.style.removeProperty("--rc");
+    setText(r.querySelector("span"), txt);
   }
   function renderSystem() {
     const s = S.system; if (!s) return;
@@ -838,8 +850,8 @@
     if (b) {
       const col = b.charging ? "#4ade80" : b.percent <= 20 ? "#f87171" : null;
       ring("r-bat", b.percent, b.percent + "%", col);
-      $("batt").textContent = b.charging ? "⚡ charging" : b.minutes_left ? `${Math.floor(b.minutes_left / 60)}h ${b.minutes_left % 60}m left` : "";
-    } else { ring("r-bat", 100, "AC"); $("batt").textContent = ""; }
+      setText("batt", b.charging ? "⚡ charging" : b.minutes_left ? `${Math.floor(b.minutes_left / 60)}h ${b.minutes_left % 60}m left` : "");
+    } else { ring("r-bat", 100, "AC"); setText("batt", ""); }
     ring("r-cpu", s.cpu, (s.cpu ?? "–") + "%", s.cpu > 85 ? "#f87171" : null);
     ring("r-ram", s.ram.percent, s.ram.percent + "%", s.ram.percent > 85 ? "#fbbf24" : null);
     ring("r-disk", s.disk.percent, s.disk.free_gb + "G", s.disk.percent > 90 ? "#f87171" : null);
@@ -891,8 +903,8 @@
     const card = $("phone");
     card.classList.toggle("on", !!(d && d.connected));
     card.classList.toggle("has", !!(d && d.connected && d.notification_count));
-    $("phname").textContent = d ? d.name : "Phone";
-    $("phstatus").textContent = status;
+    setText("phname", d ? d.name : "Phone");
+    setText("phstatus", status);
     const key = html.replace(/ new"/g, '"') + Math.floor(Date.now() / 6e4);
     if (key !== phoneKey || force) { $("phbody").innerHTML = html; phoneKey = key; }
   }
@@ -992,7 +1004,6 @@
   // ---------- which cards show, and how it looks ----------
   const WIDGET_EL = { clock: "clockbox", quote: "quote", weather: "weather", countdown: "cd", gmail: "gmail",
                       calendar: "cal", media: "np", todo: "todo", system: "sys", phone: "phone" };
-  let particlesOn = true;
 
   // ---------- layout: which column each card is in, and in what order ----------
   const CARD_EL = { weather: "weather", countdown: "cd", phone: "phone", gmail: "gmail", calendar: "cal", media: "np", todo: "todo", system: "sys" };
@@ -1090,14 +1101,11 @@
       if (visible || editing) cols++;
     });
     const grid = document.querySelector(".grid");
-    grid.style.gridTemplateColumns = `repeat(${Math.max(cols, 1)}, minmax(0, 1fr))`;
-    grid.style.width = `min(${Math.max(cols, 1) * 395}px, 100%)`;
+    setStyle(grid, "grid-template-columns", `repeat(${Math.max(cols, 1)}, minmax(0, 1fr))`);
+    setStyle(grid, "width", `min(${Math.max(cols, 1) * 395}px, 100%)`);
     document.querySelector(".clock").classList.toggle("off", W.clock === false && W.quote === false);
-    document.body.dataset.size = L.size;
-    document.querySelector(".aurora").classList.toggle("off", !L.aurora);
-    cv.classList.toggle("off", !L.particles);
-    if (L.particles && !particlesOn) { particlesOn = true; draw(); }
-    particlesOn = L.particles;
+    if (document.body.dataset.size !== L.size) document.body.dataset.size = L.size;
+    setBackground(!!L.aurora, !!L.particles);
   }
 
   // ---------- poll ----------
@@ -1113,37 +1121,186 @@
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem(); renderPhone();
       applyLayout(S.layout);
       applyLook();
-      $("status").textContent = (S.updated ? "updated " + S.updated.slice(11, 16) : "") +
-        (S.update ? `${S.updated ? " · " : ""}DeskPulse ${S.update.version} is available (see Settings)` : "");
+      startBackground();     // the unread dot or the music bars may have started moving
+      setText("status", (S.updated ? "updated " + S.updated.slice(11, 16) : "") +
+        (S.update ? `${S.updated ? " · " : ""}DeskPulse ${S.update.version} is available (see Settings)` : ""));
       $("status").classList.remove("off");
     } catch (e) {
-      $("status").textContent = "DeskPulse isn't running – start it from the Start menu";
+      setText("status", "DeskPulse isn't running – start it from the Start menu");
       $("status").classList.add("off");
     }
   }
-  setQuote(); tick(); setInterval(tick, 1000);
-  refresh(); setInterval(refresh, 3000);
 
-  // ---------- drifting particles ----------
+  // ---------- pause while nobody can see it ----------
+  // Lively tells the page when it pauses the wallpaper (a window covers the desktop, a game runs full screen...),
+  // because LivelyInfo.json asks for it with "--pause-event true". It only stops drawing the page, so the page
+  // itself stops its clock, its background and its requests to DeskPulse until it's shown again. Being hidden
+  // (e.g. the page open in a minimised browser tab) counts too.
+  let livelyPaused = false, paused = false, tickTimer = 0, pollTimer = 0;
+  function setPaused(p) {
+    if (p === paused && (tickTimer || p)) return;
+    paused = p;
+    document.body.classList.toggle("paused", p);
+    clearInterval(tickTimer); clearInterval(pollTimer); tickTimer = pollTimer = 0;
+    if (p) return;
+    tick(); refresh();
+    tickTimer = setInterval(tick, 1000);
+    pollTimer = setInterval(refresh, 3000);
+    startBackground();
+  }
+  window.livelyWallpaperPlaybackChanged = data => {
+    try { livelyPaused = !!(typeof data === "string" ? JSON.parse(data) : data).IsPaused; } catch (e) { livelyPaused = false; }
+    setPaused(livelyPaused || document.hidden);
+  };
+  document.addEventListener("visibilitychange", () => setPaused(livelyPaused || document.hidden));
+
+  // ---------- background: aurora + drifting particles ----------
+  // Both are drawn on canvases 20 times a second (10 on battery) instead of at the screen's 60-144 Hz: they
+  // move slowly, so it looks the same, and each frame also makes the browser redo the frosted-glass blur
+  // behind every card. The aurora is drawn at 1/8 size, blurred, and stretched to fit the screen, which costs
+  // a tiny fraction of blurring the full-size picture every frame (what the old CSS version did).
+  const FPS = 20, FPS_BATTERY = 10, AU = 8;                         // AU: the aurora's pixels are 8x8 CSS px
+  const av = $("aurora"), actx = av.getContext("2d"), asrc = document.createElement("canvas"), sctx = asrc.getContext("2d");
   const cv = $("stars"), ctx = cv.getContext("2d");
-  let W, H, stars = [];
-  function resize() {
-    W = cv.width = innerWidth * devicePixelRatio; H = cv.height = innerHeight * devicePixelRatio;
-    stars = Array.from({ length: Math.round((innerWidth * innerHeight) / 9000) }, () => ({
-      x: Math.random() * W, y: Math.random() * H, r: (Math.random() * 1.2 + .3) * devicePixelRatio,
-      vx: (Math.random() - .5) * .08, vy: -(Math.random() * .12 + .02), tw: Math.random() * Math.PI * 2 }));
-  }
-  function draw() {
-    ctx.clearRect(0, 0, W, H);
-    for (const s of stars) {
-      s.x += s.vx; s.y += s.vy; s.tw += .015;
-      if (s.y < -5) { s.y = H + 5; s.x = Math.random() * W; }
-      ctx.globalAlpha = .25 + Math.sin(s.tw) * .2 + .2;
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fillStyle = "#fff"; ctx.fill();
+  // The three colour blobs, laid out in a box 20% bigger than the screen on every side (so the blur doesn't
+  // fade at the edges): left/top as a fraction of that box, size as a fraction of the screen width.
+  const BLOBS = [{ x: 0, y: .05, size: .55, dur: 38, delay: 0 }, { x: .55, y: .3, size: .5, dur: 46, delay: -12 },
+                 { x: .25, y: .6, size: .45, dur: 52, delay: -25 }];
+  const DRIFT = [[0, 0, 1], [.08, -.06, 1.15], [-.06, .07, .92]];   // x (screen widths), y (heights), scale
+  let auroraOn = false, particlesOn = false, bgTimer = 0, bgLast = 0, VW = 0, VH = 0, W = 0, H = 0, stars = [];
+  let colFrom = null, colTo = null, colAt = 0;
+
+  function bezier(p, x1, y1, x2, y2) {   // a CSS cubic-bezier() timing function at progress p
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 18; i++) {
+      const u = (lo + hi) / 2;
+      if (3 * u * (1 - u) * (1 - u) * x1 + 3 * u * u * (1 - u) * x2 + u * u * u < p) lo = u; else hi = u;
     }
-    if (particlesOn) requestAnimationFrame(draw);   // stops using CPU when particles are switched off
+    const u = (lo + hi) / 2;
+    return 3 * u * (1 - u) * (1 - u) * y1 + 3 * u * u * (1 - u) * y2 + u * u * u;
   }
-  addEventListener("resize", resize); resize(); draw();
+  const easeInOut = p => bezier(p, .42, 0, .58, 1), easeOut = p => bezier(p, 0, 0, .58, 1);
+  function drift(b, t) {         // where blob b is at t seconds: alternating, eased, like the CSS animation was
+    const k = (t - b.delay) / b.dur, i = Math.floor(k);
+    let f = k - i;
+    if (i % 2) f = 1 - f;
+    const [a, c, p] = f < .5 ? [DRIFT[0], DRIFT[1], f * 2] : [DRIFT[1], DRIFT[2], f * 2 - 1];
+    const e = easeInOut(p);
+    return a.map((v, j) => v + (c[j] - v) * e);
+  }
+  const rgb = s => { s = String(s).trim().replace("#", ""); if (s.length === 3) s = [...s].map(c => c + c).join("");
+                     const n = parseInt(s, 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  function auroraColors() {      // the theme's blob colours; a new theme fades in over 4 s
+    const cs = getComputedStyle(document.body), to = ["--c1", "--c2", "--c3"].map(v => rgb(cs.getPropertyValue(v)));
+    colFrom = colTo ? currentColors(performance.now()) : to;
+    colTo = to; colAt = performance.now();
+  }
+  function currentColors(now) {
+    const p = Math.min(1, (now - colAt) / 4000);
+    return colTo.map((c, i) => c.map((v, j) => Math.round(colFrom[i][j] + (v - colFrom[i][j]) * p)));
+  }
+  function drawAurora(now) {
+    const t = now / 1000, cols = currentColors(now), bw = 1.4 * VW, bh = 1.4 * VH;
+    sctx.clearRect(0, 0, asrc.width, asrc.height);
+    sctx.globalCompositeOperation = "screen";
+    BLOBS.forEach((b, i) => {
+      const [tx, ty, k] = drift(b, t), s = b.size * VW;
+      const x = (b.x * bw + s / 2 + tx * VW) / AU, y = (b.y * bh + s / 2 + ty * VH) / AU;
+      const r = .65 * Math.SQRT1_2 * s * k / AU;      // radial-gradient(circle, colour 0%, transparent 65%)
+      const g = sctx.createRadialGradient(x, y, 0, x, y, r), c = cols[i].join(",");
+      g.addColorStop(0, `rgba(${c},1)`); g.addColorStop(1, `rgba(${c},0)`);
+      sctx.fillStyle = g;
+      sctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    });
+    actx.clearRect(0, 0, av.width, av.height);
+    actx.filter = `blur(${90 / AU}px) saturate(140%)`;
+    actx.drawImage(asrc, -.2 * VW / AU, -.2 * VH / AU);
+  }
+  function drawStars(dt) {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#fff";
+    for (const s of stars) {
+      s.x += s.vx * dt; s.y += s.vy * dt; s.tw += .9 * dt;
+      if (s.y < -5) { s.y = H + 5; s.x = Math.random() * W; }
+      ctx.globalAlpha = .45 + Math.sin(s.tw) * .2;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  function resize() {
+    VW = innerWidth; VH = innerHeight;
+    av.width = Math.ceil(VW / AU); av.height = Math.ceil(VH / AU);
+    asrc.width = Math.ceil(1.4 * VW / AU); asrc.height = Math.ceil(1.4 * VH / AU);
+    // One canvas pixel per CSS pixel, stretched by the screen's scaling like it always was (the stars look the
+    // same as before, with fewer pixels to draw). Speeds are per second: the same speed the old version had
+    // on a 60 Hz screen, and no longer faster on a 144 Hz one.
+    const dpr = devicePixelRatio || 1;
+    W = cv.width = VW; H = cv.height = VH;
+    stars = Array.from({ length: Math.round((VW * VH) / 9000 / (dpr * dpr)) }, () => ({
+      x: Math.random() * W, y: Math.random() * H, r: (Math.random() * 1.2 + .3) * dpr,
+      vx: (Math.random() - .5) * 4.8, vy: -(Math.random() * 7.2 + 1.2), tw: Math.random() * Math.PI * 2 }));
+    drawBackground(performance.now(), 0);
+  }
+  // the unread dot's ripple (2 s, ease-out) and the music bars (1 s up and down, ease-in-out), as CSS had them
+  const DOTS = [...document.querySelectorAll(".dot")].map(d => [d, d.closest(".card")]);
+  const EQ = [...document.querySelectorAll(".eq i")], EQ_DELAY = [0, -.4, -.7, -.2];
+  const shows = card => !card.hidden && !card.classList.contains("off");
+  const ripples = card => card.classList.contains("has") && shows(card);
+  const rippling = () => DOTS.some(([, card]) => ripples(card));
+  const bouncing = () => $("np").classList.contains("playing") && shows($("np"));
+  function drawLittleThings(t) {
+    for (const [dot, card] of DOTS) {
+      const e = ripples(card) ? easeOut(t % 2 / 2) : 1;
+      setStyle(dot, "--s", (1 + 3.11 * e).toFixed(2));
+      setStyle(dot, "--o", (.7 * (1 - e)).toFixed(2));
+    }
+    const on = bouncing();
+    EQ.forEach((bar, i) => {
+      const k = t - EQ_DELAY[i], f = k % 1;
+      setStyle(bar, "--s", on ? (.2 + .8 * easeInOut(Math.floor(k) % 2 ? 1 - f : f)).toFixed(2) : ".3");
+    });
+  }
+
+  // ---------- everything that moves ----------
+  // One timer for all of it, so the screen is redrawn at most 20 times a second (10 on battery), or 8 when only
+  // the dot or the music bars move, and not at all when nothing does.
+  const LITTLE_FPS = 8;
+  const moving = () => auroraOn || particlesOn || rippling() || bouncing();
+  function drawBackground(now, dt) {
+    if (auroraOn) drawAurora(now);
+    if (particlesOn) drawStars(dt);
+    drawLittleThings(now / 1000);
+  }
+  function backgroundFrame(now) {
+    bgTimer = 0;
+    if (paused) return;
+    drawBackground(now, Math.min(.25, (now - bgLast) / 1000));
+    bgLast = now;
+    startBackground();
+  }
+  function startBackground() {
+    if (bgTimer || paused) return;
+    if (!moving()) { drawLittleThings(performance.now() / 1000); return; }   // leaves them at rest
+    const b = S.system && S.system.battery;
+    const fps = !(auroraOn || particlesOn) ? LITTLE_FPS : b && !b.charging ? FPS_BATTERY : FPS;
+    if (!bgLast || performance.now() - bgLast > 1000) bgLast = performance.now();
+    bgTimer = setTimeout(() => requestAnimationFrame(backgroundFrame), 1000 / fps - 8);   // rAF adds ~8 ms
+  }
+  function setBackground(aurora, particles) {   // from Settings > Customize
+    av.classList.toggle("off", !aurora);
+    cv.classList.toggle("off", !particles);
+    if (aurora === auroraOn && particles === particlesOn) return;
+    const fresh = (aurora && !auroraOn) || (particles && !particlesOn);
+    auroraOn = aurora; particlesOn = particles;
+    if (fresh) drawBackground(performance.now(), 0);
+    startBackground();
+  }
+
+  auroraColors();
+  addEventListener("resize", resize); resize();
+  setBackground(LOOK.aurora, LOOK.particles);
+  setQuote();
+  setPaused(!!document.hidden);
 </script>
 </body>
 </html>

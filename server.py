@@ -41,6 +41,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import date, datetime, timedelta
 from email.header import decode_header, make_header
 from email.utils import parseaddr
@@ -250,10 +251,26 @@ def set_error(key, msg, offline=False):
 USER_AGENT = f"{APP_NAME}/{VERSION} (+https://github.com/samBot02/deskpulse)"
 
 
+DOWNLOAD_MAX = 64 * 1024 * 1024  # biggest answer we unpack (a calendar with years of events is a few MB)
+
+
+def http_get(url, headers=None, timeout=20):
+    """GET url, asking for a gzip-compressed answer (weather, calendars and GitHub all support it, and it
+    makes them 5-10 times smaller). Returns (body, response headers)."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data, hdrs = r.read(), r.headers
+    enc = hdrs.get("Content-Encoding") if hdrs is not None else None
+    if isinstance(enc, str) and enc.strip().lower() == "gzip":
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        data = d.decompress(data, DOWNLOAD_MAX)
+        if d.unconsumed_tail:
+            raise ValueError("the answer is too big")
+    return data, hdrs
+
+
 def http_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read().decode())
+    return json.loads(http_get(url)[0].decode())
 
 
 # ---------------------------------------------------------------- window titles
@@ -338,10 +355,8 @@ class GmailConnection:
         if self.m is None or self.key != key:
             return False
         try:
-            if self.m.noop()[0] != "OK":
-                return False
-            self.m.select("INBOX", readonly=True)  # re-select so new mail is seen
-            return True
+            # re-select so new mail is seen (this also fails on a dropped connection)
+            return self.m.select("INBOX", readonly=True)[0] == "OK"
         except Exception:
             return False
 
@@ -385,8 +400,14 @@ def _gmail_fetch(m, g):
     uids = data[0].split() if data and data[0] else []
     previews = []
     n = max(0, min(5, int(g.get("previews", 3))))
+    # An email's sender and subject never change, so the ones already shown aren't downloaded again every
+    # poll (kept per connection, for the emails on show only).
+    known = getattr(m, "deskpulse_previews", None) or {}
     # careful: uids[-0:] would be *every* uid, so 0 previews needs its own case
     for uid in reversed(uids[-n:] if n else []):
+        if uid in known:
+            previews.append(known[uid])
+            continue
         typ, msg = m.uid("FETCH", uid, "(X-GM-THRID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
         if typ != "OK" or not msg or not isinstance(msg[0], tuple):
             continue
@@ -395,7 +416,8 @@ def _gmail_fetch(m, g):
         name, addr = parseaddr(_dec(h.get("From")))
         previews.append({"uid": uid.decode(), "thread": format(int(thr.group(1)), "x") if thr else "",
                          "from": name or addr, "subject": _dec(h.get("Subject")) or "(no subject)"})
-    return len(uids), previews
+    m.deskpulse_previews = {p["uid"].encode(): p for p in previews}
+    return len(uids), [dict(p) for p in previews]
 
 
 def _preview(uid):
@@ -610,45 +632,91 @@ def poll_weather(cfg):
 
 # --------------------------------------------------------------------- calendar
 _events_from = {"key": None}  # the calendar settings the events on show were read with
+# Per calendar link: what the last download said (ETag / Last-Modified), a fingerprint of its contents, and
+# the events found in it. A big calendar takes seconds of CPU and lots of memory to read, and it rarely
+# changes between two checks, so an unchanged one is neither downloaded again (when the server can tell us)
+# nor read again. Kept in memory only.
+_ical_cache = {}
+ICAL_REUSE = timedelta(hours=12)  # read the events again at least this often (their window moves on)
+_DTSTAMP = re.compile(rb"^DTSTAMP[:;][^\r\n]*\r?\n", re.M)  # "when this file was made": new on every download
+
+
+def _ical_events(ical, start, end):
+    """The events of an iCal file that overlap start..end, in local time."""
+    import icalendar
+    import recurring_ical_events
+    cal = icalendar.Calendar.from_ical(ical)
+    out = []
+    for ev in recurring_ical_events.of(cal).between(start, end):
+        s, e = ev.get("DTSTART").dt, (ev.get("DTEND").dt if ev.get("DTEND") else None)
+        all_day = not isinstance(s, datetime)
+        if all_day:
+            s_dt = datetime.combine(s, datetime.min.time()).astimezone()
+            e_dt = datetime.combine(e or (s + timedelta(days=1)), datetime.min.time()).astimezone()
+        else:
+            s_dt = s.astimezone() if s.tzinfo else s.astimezone()
+            e_dt = (e.astimezone() if e.tzinfo else e.astimezone()) if e else s_dt + timedelta(hours=1)
+        title = str(ev.get("SUMMARY") or "(no title)")
+        out.append({"title": title, "start": s_dt, "end": e_dt, "all_day": all_day,
+                    "location": str(ev.get("LOCATION") or "")})
+    return out
+
+
+def calendar_events(url, now, days):
+    """Events from now to `days` ahead (and ones still going on) from one calendar link."""
+    c = _ical_cache.get(url)
+    headers = {}
+    if c and c.get("etag"):
+        headers["If-None-Match"] = c["etag"]
+    if c and c.get("modified"):
+        headers["If-Modified-Since"] = c["modified"]
+    try:
+        data, hdrs = http_get(url, headers, timeout=30)
+    except urllib.error.HTTPError as e:
+        if e.code != 304 or not c:
+            raise
+        data = None                       # 304 Not Modified: the calendar is as it was
+    if data is not None:
+        digest = hashlib.sha256(_DTSTAMP.sub(b"", data)).hexdigest()
+        etag, modified = (hdrs.get("ETag"), hdrs.get("Last-Modified")) if hdrs is not None else (None, None)
+        if not c or c["digest"] != digest:
+            c = {"digest": digest, "items": None, "at": None, "days": None}
+        c.update(etag=etag if isinstance(etag, str) else None, modified=modified if isinstance(modified, str) else None)
+    end = now + timedelta(days=days)
+    if c["items"] is None or c["days"] != days or not (c["at"] <= now < c["at"] + ICAL_REUSE):
+        if data is None:                  # unchanged (304), but the list is due to be read again
+            data, _ = http_get(url, timeout=30)
+        # one day more than needed, so the same list does until it's read again
+        c.update(items=_ical_events(data, now - timedelta(days=1), end + timedelta(days=1)), at=now, days=days)
+    _ical_cache[url] = c
+    return [e for e in c["items"] if e["end"] > now and e["start"] < end]
 
 
 def poll_calendar(cfg):
     c = cfg["calendar"]
     urls = [u for u in (c.get("ical_urls") or []) if u]
+    for gone in set(_ical_cache) - set(urls):
+        del _ical_cache[gone]
     if not urls:
         _events_from["key"] = None
         set_state(events=[])
         return
     try:
-        import icalendar
-        import recurring_ical_events
+        import icalendar  # noqa: F401
+        import recurring_ical_events  # noqa: F401
     except ImportError:
         set_error("calendar", "run: pip install -r requirements.txt")
         return
     now = datetime.now().astimezone()
-    end = now + timedelta(days=int(c.get("days_ahead", 7)))
+    days = int(c.get("days_ahead", 7))
     events, errs, net_errs = [], [], 0
     for url in urls:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                cal = icalendar.Calendar.from_ical(r.read())
-            for ev in recurring_ical_events.of(cal).between(now - timedelta(days=1), end):
-                s, e = ev.get("DTSTART").dt, (ev.get("DTEND").dt if ev.get("DTEND") else None)
-                all_day = not isinstance(s, datetime)
-                if all_day:
-                    s_dt = datetime.combine(s, datetime.min.time()).astimezone()
-                    e_dt = datetime.combine(e or (s + timedelta(days=1)), datetime.min.time()).astimezone()
-                else:
-                    s_dt = s.astimezone() if s.tzinfo else s.astimezone()
-                    e_dt = (e.astimezone() if e.tzinfo else e.astimezone()) if e else s_dt + timedelta(hours=1)
-                if e_dt <= now:
-                    continue
-                title = str(ev.get("SUMMARY") or "(no title)")
+            for ev in calendar_events(url, now, days):
+                s_dt, title = ev["start"], ev["title"]
                 events.append({"id": hashlib.sha1(f"{title}|{s_dt.isoformat()}".encode()).hexdigest()[:12],
-                               "title": title,
-                               "start": s_dt.isoformat(), "end": e_dt.isoformat(),
-                               "all_day": all_day, "location": str(ev.get("LOCATION") or "")})
+                               "title": title, "start": s_dt.isoformat(), "end": ev["end"].isoformat(),
+                               "all_day": ev["all_day"], "location": ev["location"]})
         except Exception as e:
             errs.append(str(e))
             net_errs += is_network_error(e)
@@ -735,8 +803,18 @@ APP_NAMES = {"spotify": "Spotify", "chrome": "Chrome", "msedge": "Edge", "firefo
              "vlc": "VLC", "youtube": "YouTube"}
 
 
+_media_mgr = {"mgr": None, "at": 0.0}
+
+
+async def _media_manager():
+    """Windows' media session manager, asked for once every few minutes instead of every poll."""
+    if _media_mgr["mgr"] is None or time.monotonic() - _media_mgr["at"] > 600:
+        _media_mgr.update(mgr=await MediaManager.request_async(), at=time.monotonic())
+    return _media_mgr["mgr"]
+
+
 async def _media_async():
-    mgr = await MediaManager.request_async()
+    mgr = await _media_manager()
     s = mgr.get_current_session()
     if s is None:
         return None
@@ -807,6 +885,7 @@ def poll_media(loop):
         set_state(media=m if m and m["title"] else None)
         set_error("media", None)
     except Exception as e:
+        _media_mgr["mgr"] = None          # ask Windows for a fresh one next time
         set_error("media", str(e))
 
 
@@ -1069,8 +1148,11 @@ class Clipboard:
         history = u.RegisterClipboardFormatW("CanIncludeInClipboardHistory")
         seq = u.GetClipboardSequenceNumber()
         while True:
+            # look for new copies a few times a second while the clipboard is shared with the phone;
+            # otherwise just wait for text from the phone (and check the setting now and then)
+            sharing = bool(phone_link and phone_link.running and phone_link.clipboard_on)
             try:
-                text = self.q.get(timeout=0.7)
+                text = self.q.get(timeout=0.7 if sharing else 5)
             except queue.Empty:
                 text = None
             try:
@@ -1437,13 +1519,16 @@ def every(name, seconds_fn, fn):
     ev = wake.setdefault(name, threading.Event())
 
     def run():
-        failures = 0
+        failures, logged = 0, None
         while True:
             ev.clear()
             try:
                 fn()
+                logged = None
             except Exception as e:
-                log.exception("%s poll failed", name)
+                if repr(e) != logged:  # the same failure every few seconds is logged once, not every time
+                    log.exception("%s poll failed", name)
+                    logged = repr(e)
                 set_error(name, str(e), offline=is_network_error(e))
             with lock:  # each poller reports its problems under its own name
                 failures = failures + 1 if name in _offline else 0
@@ -1459,6 +1544,26 @@ def poke(*names):
     for n in names:
         if n in wake:
             wake[n].set()
+
+
+# The system and media cards change by the second, so they're read every few seconds, but only while the
+# wallpaper is asking for them. When it isn't (Lively paused it because a window covers the desktop, the
+# PC is locked, Lively isn't running...) DeskPulse reads them rarely or not at all.
+WATCHED_SECONDS = 15                         # the wallpaper asks every 3 s while it's showing
+_wallpaper_asked = {"at": None}              # time.monotonic() of its last /api/state
+
+
+def wallpaper_watched():
+    at = _wallpaper_asked["at"]
+    return at is not None and time.monotonic() - at < WATCHED_SECONDS
+
+
+def wallpaper_asking():
+    """Called for each /api/state. When the wallpaper is back after a while, refresh its live cards now."""
+    back = not wallpaper_watched()
+    _wallpaper_asked["at"] = time.monotonic()
+    if back:
+        poke("system", "media")
 
 
 # ------------------------------------------------------------ start at sign-in
@@ -1776,7 +1881,8 @@ def main():
     every("weather", lambda: 900, lambda: poll_weather(load_config()))
     every("calendar", lambda: 600, lambda: poll_calendar(load_config()))
     every("updates", lambda: 12 * 3600, lambda: poll_updates(load_config()))
-    every("system", lambda: 3, poll_system)
+    # while nobody looks: the PC's battery for the phone once a minute, and no media checks at all
+    every("system", lambda: 3 if wallpaper_watched() else 60, poll_system)
 
     global phone_link, clipboard
     shutil.rmtree(OUTBOX, ignore_errors=True)        # leftovers from last time
@@ -1790,12 +1896,9 @@ def main():
     if cfg["phone"].get("enabled"):
         threading.Thread(target=phone_link.start, daemon=True).start()
 
-    def media_thread():
-        loop = asyncio.new_event_loop()
-        while True:
-            poll_media(loop)
-            time.sleep(2)
-    threading.Thread(target=media_thread, daemon=True).start()
+    media_loop = asyncio.new_event_loop()     # only ever used by the "media" poller's thread
+    every("media", lambda: 2 if wallpaper_watched() else 300,
+          lambda: poll_media(media_loop) if wallpaper_watched() else None)
 
     log.info("%s %s started on port %s%s", APP_NAME, VERSION, port, " at sign-in" if AUTOSTART_ARG in sys.argv else "")
     if IS_WINDOWS:
@@ -1953,9 +2056,7 @@ def calendar_test(url):
         raise ValueError("That's the public address. Copy the *secret* address instead (it contains 'private-').")
     try:
         import icalendar
-        req = urllib.request.Request(url, headers={"User-Agent": APP_NAME})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            cal = icalendar.Calendar.from_ical(r.read())
+        cal = icalendar.Calendar.from_ical(http_get(url, timeout=30)[0])
     except urllib.error.HTTPError as e:
         raise ValueError(f"Google said {e.code}. Make sure you copied the secret iCal address.")
     except urllib.error.URLError as e:
@@ -1998,6 +2099,8 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self.path in ("/", "/index.html", "/api/state"):
             _wallpaper_seen.set()  # the wallpaper (or Lively's waiting page) is showing
+        if self.path == "/api/state":
+            wallpaper_asking()
         if self.path in ("/settings", "/settings/"):
             self.path = "/settings.html"
         if self.path in ("/phone", "/phone/"):

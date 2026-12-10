@@ -268,10 +268,8 @@
     transform: rotate(1.5deg) scale(1.03); box-shadow: 0 30px 80px rgba(0,0,0,.6); opacity: .95; }
   .drop-ph { border-radius: 22px; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
-  /* show / hide + sizes (set from Settings → Customize) */
+  /* show / hide (set from Settings → Customize); card size is main's zoom, set by fitToScreen() */
   .off { display: none !important; }
-  body[data-size="compact"] main { zoom: .86; }
-  body[data-size="large"] main { zoom: 1.14; }
 
   /* now playing */
   .np { --c: #1ed760; }
@@ -1033,6 +1031,7 @@
     editing = on;
     document.body.classList.toggle("editing", on);
     applyLook();
+    fitToScreen();
     if (!on) saveLayout(readLayout());
   }
   $("editbtn").addEventListener("click", () => setEditing(!editing));
@@ -1086,6 +1085,7 @@
       applyLook();
     }
     drag = null;
+    fitToScreen();
   });
 
   function applyLook() {
@@ -1108,6 +1108,34 @@
     setBackground(!!L.aurora, !!L.particles);
   }
 
+  // ---------- fit to the screen ----------
+  // Card size (Settings → Customize) zooms the page. With many cards on, or the phone showing notifications,
+  // it can end up taller than the screen (a 1920×1080 laptop at 125% is only 864 px high), which cut off the
+  // clock at the top and the last cards at the bottom. So the page shrinks itself just enough to fit, and
+  // grows back when there's room again. The dead band (fit between 96% and 100% of the room) stops it
+  // flipping back and forth when shrinking changes how text wraps. It only writes when the zoom changes.
+  const SIZE_ZOOM = { compact: .86, normal: 1, large: 1.14 };
+  let fit = 1;
+  function fitToScreen() {
+    if (drag && drag.moved) return;   // don't move the cards under the pointer while one is being dragged
+    const main = document.querySelector("main"), base = SIZE_ZOOM[document.body.dataset.size] || 1;
+    const room = innerHeight * .94;   // leave a little space above the clock and below the cards
+    for (let i = 0; i < 4; i++) {
+      setStyle(main, "zoom", String(+(base * fit).toFixed(4)));
+      const rs = [...main.children].map(el => el.getBoundingClientRect()).filter(r => r.height > 0);
+      if (!rs.length || !room) return;
+      const h = Math.max(...rs.map(r => r.bottom)) - Math.min(...rs.map(r => r.top));
+      let want = fit;
+      if (h > room) want = fit * room / h * .99;
+      else if (fit < 1 && h < room * .96) want = Math.min(1, fit * room / h * .98);
+      want = Math.max(.5, +want.toFixed(3));
+      if (want === fit) return;
+      fit = want;
+    }
+    setStyle(main, "zoom", String(+(base * fit).toFixed(4)));   // the next check refines it if needed
+  }
+  addEventListener("resize", fitToScreen);
+
   // ---------- poll ----------
   async function refresh() {
     try {
@@ -1121,6 +1149,7 @@
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem(); renderPhone();
       applyLayout(S.layout);
       applyLook();
+      fitToScreen();
       startBackground();     // the unread dot or the music bars may have started moving
       setText("status", (S.updated ? "updated " + S.updated.slice(11, 16) : "") +
         (S.update ? `${S.updated ? " · " : ""}DeskPulse ${S.update.version} is available (see Settings)` : ""));

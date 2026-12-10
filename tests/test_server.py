@@ -4,12 +4,16 @@ They use a temporary data folder and never touch your real settings, Gmail, cale
 The Windows-only parts (system stats, Credential Manager, media) are skipped on other systems.
 """
 
+import base64
 import gzip
+import hashlib
 import http.client
 import itertools
 import json
 import os
 import shutil
+import socket
+import ssl
 import sys
 import tempfile
 import threading
@@ -736,6 +740,116 @@ class HttpSecurityTests(TempDataDir):
             self.request("GET", "/api/state")
             self.assertTrue(seen.is_set())
             self.assertTrue(server.wallpaper_watched())
+
+
+    def test_pages_have_a_strict_policy(self):
+        for path, name in (("/", "index.html"), ("/settings", "settings.html"), ("/phone", "phone.html"),
+                           ("/settings.html?x=1", "settings.html")):
+            status, data, r = self.request("GET", path)
+            self.assertEqual(status, 200, path)
+            with open(os.path.join(server.WEB_DIR, name), "rb") as f:
+                self.assertEqual(data, f.read())
+            csp = r.getheader("Content-Security-Policy")
+            self.assertIn("frame-ancestors 'none'", csp)
+            self.assertIn("connect-src 'self'", csp)
+            self.assertNotIn("unsafe-inline", csp.split("script-src")[1].split(";")[0])
+            # every script on the page is allowed by its hash, and nothing else is
+            scripts = server.SCRIPT_RE.findall(data)
+            self.assertEqual(len(scripts), data.count(b"<script"), f"{name}: a <script> the policy doesn't cover")
+            for src in scripts:
+                h = base64.b64encode(hashlib.sha256(src.replace(b"\r\n", b"\n")).digest()).decode()
+                self.assertIn(f"'sha256-{h}'", csp)
+            self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
+            self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+
+    def test_policy_matches_windows_line_ends(self):
+        with open(os.path.join(server.WEB_DIR, "settings.html"), "rb") as f:
+            lf = f.read().replace(b"\r\n", b"\n")
+        web = os.path.join(self.dir, "web")
+        os.makedirs(web)
+        with open(os.path.join(web, "settings.html"), "wb") as f:
+            f.write(lf.replace(b"\n", b"\r\n"))      # how git checks it out on Windows
+        with mock.patch.object(server, "WEB_DIR", web), mock.patch.dict(server._pages, clear=True):
+            _, crlf_csp = server.page_with_policy("settings.html")
+        with open(os.path.join(web, "settings.html"), "wb") as f:
+            f.write(lf)
+        os.utime(os.path.join(web, "settings.html"), (1, 1))
+        with mock.patch.object(server, "WEB_DIR", web), mock.patch.dict(server._pages, clear=True):
+            _, lf_csp = server.page_with_policy("settings.html")
+        self.assertEqual(crlf_csp, lf_csp)
+
+    def test_nothing_else_is_served(self):
+        for path in ("/LICENSE", "/favicon.ico", "/../server.py", "/web/index.html", "/index.htm"):
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+        status, _, r = self.request("GET", "/api/state")
+        self.assertEqual(r.getheader("Cross-Origin-Resource-Policy"), "same-origin")
+
+    def test_negative_length_refused(self):
+        status, _, _ = self.request("POST", "/api/notes", b"{}", {"Content-Type": "application/json", "X-Wallpaper": "1",
+                                                                  "Content-Length": "-1"})
+        self.assertEqual(status, 400)
+
+
+class GmailTlsTests(unittest.TestCase):
+    """The Gmail login must check Gmail's certificate, or the app password could be read on a hostile network."""
+
+    def test_login_checks_the_certificate(self):
+        with mock.patch.object(server.imaplib, "IMAP4_SSL") as imap:
+            server._imap_login("someone@gmail.com", "abcd efgh ijkl mnop")
+        ctx = imap.call_args.kwargs["ssl_context"]
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+
+    def test_password_not_sent_to_an_impostor(self):
+        from tests.fakephone import make_cert
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cert, key, _ = make_cert("not-gmail", tmp)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        heard = []
+
+        def fake_gmail():
+            c, _ = listener.accept()
+            try:
+                s = ctx.wrap_socket(c, server_side=True)
+                s.sendall(b"* OK IMAP4rev1 ready\r\n")
+                for line in s.makefile("rb"):
+                    heard.append(line)
+                    tag = line.split(b" ")[0]
+                    s.sendall(b"* CAPABILITY IMAP4rev1\r\n" + tag + b" OK done\r\n")
+            except (ssl.SSLError, OSError):
+                pass
+        threading.Thread(target=fake_gmail, daemon=True).start()
+        real = socket.create_connection
+
+        def to_impostor(addr, *a, **kw):   # as on a hostile Wi-Fi: imap.gmail.com leads somewhere else
+            return real(("127.0.0.1", listener.getsockname()[1]) if addr[0] == "imap.gmail.com" else addr, *a, **kw)
+        with mock.patch("socket.create_connection", to_impostor):
+            with self.assertRaisesRegex(ValueError, "secure connection"):
+                server.gmail_login("someone@gmail.com", "abcd efgh ijkl mnop")
+        time.sleep(0.2)
+        self.assertFalse([l for l in heard if b"LOGIN" in l.upper()])
+
+
+class FromPhoneTests(unittest.TestCase):
+    def test_files_from_the_phone_are_marked(self):
+        with mock.patch.object(server, "mark_from_internet") as mark:
+            server.phone_shared("file", {"id": 1, "path": "C:\\x\\photo.jpg"})
+        mark.assert_called_once_with("C:\\x\\photo.jpg")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_mark_of_the_web(self):
+        fd, path = tempfile.mkstemp(suffix=".pdf")
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        server.mark_from_internet(path)
+        with open(path + ":Zone.Identifier", encoding="ascii") as f:
+            self.assertIn("ZoneId=3", f.read())
 
 
 TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}

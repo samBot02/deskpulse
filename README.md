@@ -56,7 +56,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
 | **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. The Phone card shows on the wallpaper once the link is on. See [Your phone](#your-phone). |
 | **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
-| **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. |
+| **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. If everything you've switched on doesn't fit on your screen, the wallpaper shrinks a little so nothing gets cut off. |
 
 ## Your phone
 

@@ -268,10 +268,9 @@
     transform: rotate(1.5deg) scale(1.03); box-shadow: 0 30px 80px rgba(0,0,0,.6); opacity: .95; }
   .drop-ph { border-radius: 22px; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
-  /* show / hide + sizes (set from Settings → Customize) */
+  /* show / hide (set from Settings → Customize); card size is main's zoom, set by fitToScreen() */
   .off { display: none !important; }
-  body[data-size="compact"] main { zoom: .86; }
-  body[data-size="large"] main { zoom: 1.14; }
+  .zprobe { position: absolute; top: 0; left: 0; width: 0; height: 100px; visibility: hidden; pointer-events: none; }
 
   /* now playing */
   .np { --c: #1ed760; }
@@ -355,6 +354,7 @@
   <div class="grain"></div>
 
   <main>
+    <div class="zprobe" id="zprobe"></div>
     <section class="clock">
       <div id="clockbox">
         <div class="time" id="time">--:--</div>
@@ -1033,12 +1033,13 @@
     editing = on;
     document.body.classList.toggle("editing", on);
     applyLook();
+    fitToScreen();
     if (!on) saveLayout(readLayout());
   }
   $("editbtn").addEventListener("click", () => setEditing(!editing));
   $("editdone").addEventListener("click", () => setEditing(false));
   $("editreset").addEventListener("click", () => {
-    layoutKey = ""; editing = false; applyLayout(DEFAULT_LAYOUT); editing = true; applyLook();
+    layoutKey = ""; editing = false; applyLayout(DEFAULT_LAYOUT); editing = true; applyLook(); fitToScreen();
   });
   addEventListener("keydown", e => { if (e.key === "Escape" && editing) setEditing(false); });
 
@@ -1056,16 +1057,19 @@
     if (!drag.moved) {
       if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
       drag.moved = true;
+      // the card leaves the page (and its zoom: card size, fit to screen) while it's dragged, so it takes the
+      // zoom along; sizes measured on screen are divided by it, because the zoom multiplies them again
+      drag.z = parseFloat(document.querySelector("main").style.zoom) || 1;
       drag.ph = document.createElement("div");
       drag.ph.className = "drop-ph";
-      drag.ph.style.height = drag.h + "px";
+      drag.ph.style.height = drag.h / drag.z + "px";
       drag.card.after(drag.ph);
-      Object.assign(drag.card.style, { width: drag.w + "px", height: drag.h + "px" });
+      Object.assign(drag.card.style, { zoom: String(drag.z), width: drag.w / drag.z + "px", height: drag.h / drag.z + "px" });
       drag.card.classList.add("dragging");
       document.body.appendChild(drag.card);
     }
-    drag.card.style.left = (e.clientX - drag.dx) + "px";
-    drag.card.style.top = (e.clientY - drag.dy) + "px";
+    drag.card.style.left = (e.clientX - drag.dx) / drag.z + "px";
+    drag.card.style.top = (e.clientY - drag.dy) / drag.z + "px";
     // which column is the pointer over (nearest by x), and where in it (by y)
     let col = COLS[0], best = Infinity;
     for (const c of COLS) {
@@ -1081,11 +1085,12 @@
     if (drag.moved) {
       drag.ph.replaceWith(drag.card);
       drag.card.classList.remove("dragging");
-      Object.assign(drag.card.style, { width: "", height: "", left: "", top: "" });
+      Object.assign(drag.card.style, { zoom: "", width: "", height: "", left: "", top: "" });
       layoutKey = JSON.stringify(readLayout());
       applyLook();
     }
     drag = null;
+    fitToScreen();
   });
 
   function applyLook() {
@@ -1108,6 +1113,38 @@
     setBackground(!!L.aurora, !!L.particles);
   }
 
+  // ---------- fit to the screen ----------
+  // Card size (Settings → Customize) zooms the page. With many cards on, or the phone showing notifications,
+  // it can end up taller than the screen (a 1920×1080 laptop at 125% is only 864 px high), which cut off the
+  // clock at the top and the last cards at the bottom. So the page shrinks itself just enough to fit, and
+  // grows back when there's room again. The dead band (fit between 96% and 100% of the room) stops it
+  // flipping back and forth when shrinking changes how text wraps. It only writes when the zoom changes.
+  const SIZE_ZOOM = { compact: .86, normal: 1, large: 1.14 };
+  let fit = 1;
+  function fitToScreen() {
+    if (drag && drag.moved) return;   // don't move the cards under the pointer while one is being dragged
+    const main = document.querySelector("main"), probe = $("zprobe"), base = SIZE_ZOOM[document.body.dataset.size] || 1;
+    const room = innerHeight * .94;   // leave a little space above the clock and below the cards
+    for (let i = 0; i < 3; i++) {
+      setStyle(main, "zoom", String(+(base * fit).toFixed(4)));
+      // The page's height in its own (unzoomed) pixels. Browsers differ in whether sizes measured inside a
+      // zoomed element include the zoom; the 100 px probe shows which, so this works either way.
+      const k = probe.getBoundingClientRect().height / 100;
+      const rs = [...main.children].filter(el => el !== probe).map(el => el.getBoundingClientRect()).filter(r => r.height > 0);
+      if (!rs.length || !room || !k) return;
+      const natural = (Math.max(...rs.map(r => r.bottom)) - Math.min(...rs.map(r => r.top))) / k;
+      const shown = natural * base * fit;   // how tall it is on the screen
+      let want = fit;
+      if (shown > room) want = room / (natural * base) * .99;
+      else if (fit < 1 && shown < room * .96) want = Math.min(1, room / (natural * base) * .98);
+      want = Math.max(.5, +want.toFixed(3));
+      if (want === fit) return;
+      fit = want;
+    }
+    setStyle(main, "zoom", String(+(base * fit).toFixed(4)));   // the next check refines it if needed
+  }
+  addEventListener("resize", fitToScreen);
+
   // ---------- poll ----------
   async function refresh() {
     try {
@@ -1121,6 +1158,7 @@
       renderGmail(); renderWeather(); renderEvents(); renderCountdowns(); renderMedia(); renderNotes(); renderSystem(); renderPhone();
       applyLayout(S.layout);
       applyLook();
+      fitToScreen();
       startBackground();     // the unread dot or the music bars may have started moving
       setText("status", (S.updated ? "updated " + S.updated.slice(11, 16) : "") +
         (S.update ? `${S.updated ? " · " : ""}DeskPulse ${S.update.version} is available (see Settings)` : ""));

@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import shutil
+import socket
+import ssl
 import struct
 import sys
 import tempfile
@@ -145,6 +147,62 @@ class PhoneLinkTest(LinkTestCase):
             other.connect(HOST, self.link.tcp_port)
         other.close()
         self.assertTrue(self.link.snapshot()["device"]["connected"])
+
+    def impostor(self, p):
+        """Someone else on the network using this phone's id (it isn't secret), with a key of their own."""
+        folder = os.path.join(self.tmp, "impostor")
+        os.makedirs(folder, exist_ok=True)
+        other = FakePhone(self.link.ident.cert_path, folder, dev_id=p.id, name=p.name)
+        other.connect(HOST, self.link.tcp_port)
+        self.phones.append(other)
+        return other
+
+    def test_impostor_cant_take_over_a_pairing_request(self):
+        p = self.phone()
+        p.send("kdeconnect.pair", {"pair": True, "timestamp": int(time.time())})
+        self.assertTrue(wait(lambda: self.dev(p.id)["pair"] == "incoming"))
+        self.impostor(p)
+        self.assertTrue(wait(lambda: self.dev(p.id)["pair"] == "unpaired"))
+        with self.assertRaises(ValueError):      # the Accept the user saw, with the real phone's code
+            self.link.accept_pair(p.id)
+        self.assertNotIn(p.id, self.link.ident.data["trusted"])
+
+    def test_impostor_cant_answer_our_pairing_request(self):
+        p = self.phone()
+        self.link.request_pair(p.id)
+        self.assertEqual(p.expect("kdeconnect.pair")["body"]["pair"], True)
+        other = self.impostor(p)
+        self.assertTrue(wait(lambda: self.dev(p.id)["pair"] == "unpaired"))
+        other.send("kdeconnect.pair", {"pair": True})       # "yes" from the wrong device
+        time.sleep(0.5)
+        self.assertNotEqual(self.dev(p.id)["pair"], "paired")
+        self.assertNotIn(p.id, self.link.ident.data["trusted"])
+
+    def test_pairing_survives_a_reconnect_with_the_same_key(self):
+        p = self.phone()
+        p.send("kdeconnect.pair", {"pair": True, "timestamp": int(time.time())})
+        self.assertTrue(wait(lambda: self.dev(p.id)["pair"] == "incoming"))
+        code = self.dev(p.id)["code"]
+        again = FakePhone(self.link.ident.cert_path, os.path.join(self.tmp), dev_id=p.id)
+        again.cp, again.kp, again.der, again.ctx = p.cp, p.kp, p.der, p.ctx     # the same phone, new connection
+        again.connect(HOST, self.link.tcp_port)
+        self.phones.append(again)
+        time.sleep(0.3)
+        self.assertEqual((self.dev(p.id)["pair"], self.dev(p.id)["code"]), ("incoming", code))
+        self.link.accept_pair(p.id)
+        self.assertEqual(again.expect("kdeconnect.pair")["body"], {"pair": True})
+        self.assertEqual(self.link.ident.data["trusted"][p.id]["cert"], ssl.DER_cert_to_PEM_cert(p.der))
+
+    def test_long_hello_is_cut_off(self):
+        s = socket.create_connection((HOST, self.link.tcp_port), 5)
+        s.settimeout(5)
+        try:
+            s.sendall(b"x" * (phone.MAX_HELLO + 100))
+            self.assertEqual(s.recv(10), b"")
+        except ConnectionError:
+            pass                                    # closed while we were still sending: also fine
+        finally:
+            s.close()
 
     def test_wrong_clock_refused(self):
         p = self.phone()

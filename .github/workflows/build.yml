@@ -40,7 +40,8 @@ jobs:
       - name: Release notes (from CHANGES.md)
         shell: pwsh
         run: |
-          python packaging/release_notes.py $env:VERSION "$env:RUNNER_TEMP\release-notes.md"
+          # --strict when publishing: no release without its notes in CHANGES.md
+          python packaging/release_notes.py $env:VERSION "$env:RUNNER_TEMP\release-notes.md" ${{ (github.ref_type == 'tag' || inputs.publish) && '--strict' || '' }}
           if ($LASTEXITCODE -ne 0) { throw "release notes failed" }
           Get-Content "$env:RUNNER_TEMP\release-notes.md" -Encoding utf8
 

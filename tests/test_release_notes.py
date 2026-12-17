@@ -1,6 +1,8 @@
 """Release notes come from CHANGES.md (packaging/release_notes.py, used by the release build)."""
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -64,15 +66,24 @@ class ReleaseNotesTests(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 self.assertIn("5-day forecast", f.read())
 
+    def test_strict_refuses_missing_or_unfinished_notes(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            out = os.path.join(d, "notes.md")
+            self.assertEqual(release_notes.main(["x", "9.9.9", out]), 0)       # a normal build just notes it
+            self.assertEqual(release_notes.main(["x", "9.9.9", out, "--strict"]), 1)
+            self.assertEqual(release_notes.main(["x", server.VERSION, out, "--strict"]), 0)
+        self.assertIsNone(release_notes.problem(SAMPLE, "2.0.0"))
+        self.assertIn("next version", release_notes.problem(SAMPLE, "2.1.0"))
+        self.assertIn("empty", release_notes.problem("## 3.0.0\n\n## 2.0.0\n- x\n", "3.0.0"))
+        self.assertIn("no '## 4.0.0'", release_notes.problem(SAMPLE, "4.0.0"))
+
     def test_this_version_has_notes(self):
         # A version bump needs a section in CHANGES.md for the new version (without "(next version)"),
         # so every release page says in plain words what's new.
         with open(release_notes.CHANGES, encoding="utf-8") as f:
             text = f.read()
-        heading, body = release_notes.section(text, server.VERSION)
-        self.assertIsNotNone(heading, f"CHANGES.md has no '## {server.VERSION}' section")
-        self.assertTrue(body, f"CHANGES.md's {server.VERSION} section is empty")
-        self.assertNotIn(release_notes.NEXT_MARK, heading, "remove '(next version)' when releasing it")
+        self.assertIsNone(release_notes.problem(text, server.VERSION))
 
     def test_newest_first(self):
         with open(release_notes.CHANGES, encoding="utf-8") as f:

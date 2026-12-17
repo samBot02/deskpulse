@@ -33,6 +33,7 @@ import queue
 import re
 import secrets
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -327,8 +328,20 @@ def gmail_credentials(g):
     return address, stored
 
 
+_tls = {"ctx": None}
+
+
+def tls_context():
+    """Checks that a server really is who it says (certificate and name), using the certificates
+    Windows trusts. imaplib doesn't check unless it's given this, so without it anyone on the same
+    network (cafe or hotel Wi-Fi) could pose as Gmail and read the app password."""
+    if _tls["ctx"] is None:
+        _tls["ctx"] = ssl.create_default_context()
+    return _tls["ctx"]
+
+
 def _imap_login(address, password, readonly=True):
-    m = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=20)
+    m = imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=tls_context(), timeout=20)
     m.login(address, password.replace(" ", ""))
     m.select("INBOX", readonly=readonly)  # read-only while polling: nothing gets marked as read
     return m
@@ -1175,9 +1188,24 @@ class Clipboard:
 clipboard = None
 
 
+def mark_from_internet(path):
+    """Give a file the "Mark of the Web", like a browser download, so Windows treats it with the same
+    care: SmartScreen checks programs, and Office opens documents in Protected View. Skipped where the
+    disk can't hold it (FAT drives) and outside Windows."""
+    if os.name != "nt":
+        return
+    try:
+        with open(path + ":Zone.Identifier", "w", encoding="ascii") as f:
+            f.write("[ZoneTransfer]\r\nZoneId=3\r\n")
+    except OSError as e:
+        log.info("couldn't mark a file from the phone as downloaded: %s", e.__class__.__name__)
+
+
 def phone_shared(kind, item):
     """The phone shared something with this PC (called by phone.py)."""
-    if kind == "text" and clipboard:
+    if kind == "file":
+        mark_from_internet(item["path"])
+    elif kind == "text" and clipboard:
         clipboard.put(item["text"])
     elif kind == "link" and os.name == "nt" and load_config()["phone"].get("open_links", True):
         os.startfile(item["url"])           # phone.py only passes plain http(s) web links
@@ -2036,6 +2064,9 @@ def gmail_login(address, password):
         _logout(m)
     except imaplib.IMAP4.error:
         raise ValueError("Gmail refused the login. Check the address and app password, and that IMAP is on.")
+    except ssl.SSLError:
+        raise ValueError("Couldn't make a secure connection to Gmail, so the password wasn't sent. "
+                         "On public or hotel Wi-Fi, try again on another network.")
     credstore.save(address, password)
     update_config(lambda cfg: cfg.setdefault("gmail", {}).update(address=address))
     poke("gmail")
@@ -2075,9 +2106,58 @@ def geocode(q):
              "latitude": x["latitude"], "longitude": x["longitude"]} for x in r.get("results") or []]
 
 
+# The pages, by address. Nothing else is served from web/.
+PAGES = {"/": "index.html", "/index.html": "index.html", "/settings": "settings.html", "/settings/": "settings.html",
+         "/settings.html": "settings.html", "/phone": "phone.html", "/phone/": "phone.html", "/phone.html": "phone.html"}
+SCRIPT_RE = re.compile(rb"<script>(.*?)</script>", re.S)
+# on every answer: no other site may show these pages in a frame (clickjacking) or load their pictures,
+# and browsers must take the content type as given
+SECURITY_HEADERS = (("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
+                    ("Referrer-Policy", "no-referrer"), ("Cross-Origin-Resource-Policy", "same-origin"))
+_pages = {}
+
+
+def page_with_policy(name):
+    """A page and its Content-Security-Policy. Only the page's own inline script may run (it's allowed by
+    its hash), so text from an email, a calendar invite, a text or a notification can never run as code,
+    even if it slipped past esc() one day. The page may only talk to this server."""
+    path = os.path.join(WEB_DIR, name)
+    mtime = os.path.getmtime(path)
+    cached = _pages.get(name)
+    if cached and cached[0] == mtime:
+        return cached[1], cached[2]
+    with open(path, "rb") as f:
+        data = f.read()
+    hashes = []
+    for m in SCRIPT_RE.finditer(data):
+        # the browser hashes the script as it reads it, with Windows line ends (CRLF) turned into LF
+        src = m.group(1).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        hashes.append("'sha256-%s'" % base64.b64encode(hashlib.sha256(src).digest()).decode())
+    csp = ("default-src 'none'; script-src %s; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+           "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+           % (" ".join(hashes) or "'none'"))
+    _pages[name] = (mtime, data, csp)
+    return data, csp
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=WEB_DIR, **kw)
+
+    def end_headers(self):
+        for k, v in SECURITY_HEADERS:
+            self.send_header(k, v)
+        super().end_headers()
+
+    def _page(self, name):
+        data, csp = page_with_policy(name)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Security-Policy", csp)
+        self.end_headers()
+        self.wfile.write(data)
 
     def _host_ok(self):
         # Refuse requests whose Host isn't this machine: stops "DNS rebinding" tricks where a
@@ -2101,10 +2181,10 @@ class Handler(SimpleHTTPRequestHandler):
             _wallpaper_seen.set()  # the wallpaper (or Lively's waiting page) is showing
         if self.path == "/api/state":
             wallpaper_asking()
-        if self.path in ("/settings", "/settings/"):
-            self.path = "/settings.html"
-        if self.path in ("/phone", "/phone/"):
-            self.path = "/phone.html"
+        page = PAGES.get(urllib.parse.urlsplit(self.path).path)
+        if page:
+            self._page(page)
+            return
         if self.path == "/api/settings":
             self._json(get_settings())
             return
@@ -2171,7 +2251,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        super().do_GET()
+        self.send_error(404)
 
     def do_POST(self):
         # Only the wallpaper page itself may make changes: it sends JSON with a custom header,
@@ -2190,7 +2270,7 @@ class Handler(SimpleHTTPRequestHandler):
             # texts and file lists can be longer than settings; file uploads come in chunks of up to 4 MB
             limit = {"/api/phone": 65536, "/api/phone-upload": 6 * 1024 * 1024}.get(self.path, 16384)
             n = int(self.headers.get("Content-Length") or 0)
-            if n > limit:
+            if not 0 <= n <= limit:
                 raise ValueError("Request too large")
             body = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/api/settings":

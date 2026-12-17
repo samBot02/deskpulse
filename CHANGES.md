@@ -6,6 +6,10 @@ The newest version is at the top. Get it from the [latest release](https://githu
 
 - **Nothing gets cut off:** if everything you've switched on doesn't fit on your screen (for example the Phone card with notifications on a laptop), the wallpaper shrinks just enough to fit, and grows back to your chosen card size when there's room again.
 - Dragging a card to rearrange the wallpaper keeps it the right size.
+- **Safer Gmail connection:** DeskPulse now checks it's really talking to Gmail before it sends your app password, so a dodgy public Wi-Fi can't catch it. If you've used DeskPulse on public or hotel Wi-Fi, consider making a new app password.
+- **Safer phone pairing:** if another device shows up under your phone's name while you're pairing, DeskPulse calls the pairing off. Always check that both screens show the same code.
+- Files from your phone are treated like browser downloads, so Windows checks programs before they run and Office opens documents in Protected View. More file types that can run code (such as older Office files with macros) are only shown in their folder.
+- The wallpaper, Settings and Phone pages only run their own built-in code and can't be shown inside other websites.
 
 ## 1.5.0
 

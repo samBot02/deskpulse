@@ -31,6 +31,7 @@ UDP_PORT = 1716
 TCP_MIN, TCP_MAX = 1716, 1764
 PROTOCOL_VERSION = 8
 MAX_LINE = 4 * 1024 * 1024          # longest packet we accept (KDE Connect uses the same limit)
+MAX_HELLO = 64 * 1024               # longest identity packet (a real one is 2-3 KB); anyone can send these
 PAIR_TIMEOUT = 30                   # seconds a pairing request stays open
 PAIR_CLOCK_SKEW = 1800              # protocol 8: a pair request's timestamp must be within 30 min of ours
 MAX_PENDING = 16                    # unpaired connections kept at once
@@ -67,7 +68,14 @@ NUMBER_RE = re.compile(r"^\+?[0-9 ()./*#-]{2,40}$")
 RISKY_EXT = {".exe", ".msi", ".msix", ".appx", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".ps1", ".psm1",
              ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".url", ".reg", ".jar", ".py", ".pyw",
              ".msc", ".gadget", ".application", ".appref-ms", ".inf", ".dll", ".sys", ".scf", ".chm", ".iso",
-             ".img", ".vhd", ".vhdx", ".library-ms", ".settingcontent-ms", ".xll", ".docm", ".xlsm", ".pptm"}
+             ".img", ".vhd", ".vhdx", ".library-ms", ".settingcontent-ms", ".xll", ".docm", ".xlsm", ".pptm",
+             # installers, shortcuts and scripts of other kinds
+             ".msp", ".mst", ".msixbundle", ".appxbundle", ".appinstaller", ".diagcab", ".search-ms",
+             ".searchconnector-ms", ".website", ".rdp", ".wsc", ".sct", ".ws", ".psd1", ".ps1xml", ".psc1",
+             ".cab", ".mht", ".mhtml", ".xbap", ".jnlp", ".hlp", ".theme", ".themepack", ".desktopthemepackfile",
+             # Office files that can hold macros (the older formats can too)
+             ".doc", ".dot", ".dotm", ".xls", ".xlt", ".xltm", ".xlam", ".xla", ".xlsb", ".ppt", ".pot", ".pps",
+             ".potm", ".ppsm", ".ppam", ".sldm", ".one", ".onepkg", ".mdb", ".mde", ".accdb", ".accde", ".ade", ".adp"}
 WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}
 
 
@@ -298,6 +306,7 @@ class Device:
         self.pair = "unpaired"      # unpaired / requested (by us) / incoming (asked by the phone) / paired
         self.pair_ts = None
         self.pair_since = 0
+        self.pair_cert = None       # the certificate a pairing in progress is for (DER)
         self.code = None
         self.incoming, self.outgoing = set(), set()
         self.battery = None
@@ -341,9 +350,11 @@ class Conn(asyncio.Protocol):
     def data_received(self, data):
         self.buf += data
         while not self.closed:
+            # until the device has shown who it is, keep lines short: anyone on the network can connect
+            limit = MAX_LINE if self.stage == "ready" else MAX_HELLO
             i = self.buf.find(b"\n")
-            if i < 0:
-                if len(self.buf) > MAX_LINE:
+            if i < 0 or i > limit:
+                if i > limit or len(self.buf) > limit:
                     self.close()
                 return
             line = bytes(self.buf[:i])
@@ -744,9 +755,16 @@ class PhoneLink:
 
     def _attach(self, conn, ident):
         did = str(ident["deviceId"])
+        cancelled = False
         with self.lock:
             d = self._device(did)
             old = d.conn
+            if d.pair in ("requested", "incoming") and conn.cert != d.pair_cert:
+                # A second device is using this one's id, with another key, in the middle of pairing.
+                # Device ids are no secret on the network, so this may be someone trying to be paired in
+                # the phone's place (the code on screen belongs to the first key). Call the pairing off.
+                d.pair, d.code, d.pair_cert = "unpaired", None, None
+                cancelled = True
             d.conn, d.cert, d.ip, d.protocol = conn, conn.cert, conn.peer_ip, conn.proto
             d.name = clean_text(ident.get("deviceName"), 40).strip() or d.name
             d.type = clean_text(ident.get("deviceType"), 20) or "phone"
@@ -759,6 +777,8 @@ class PhoneLink:
             old.device = None
             old.close()
         self.log(f"{d.name} connected from {d.ip} (protocol {d.protocol})")
+        if cancelled:
+            self.log(f"{d.name}: pairing called off, another device used the same id. Pair again.")
         if paired:
             self._on_paired(d)
 
@@ -1353,7 +1373,12 @@ class PhoneLink:
                 d.pair, d.code = "unpaired", None
             return
         if state == "requested":            # the phone said yes
-            self._trust(d)
+            try:
+                self._trust(d)
+            except ValueError as e:
+                self.log(f"{d.name}: {e}")
+                self.send(d, "kdeconnect.pair", {"pair": False})
+                return
             self._on_paired(d)
         elif state == "paired":             # it asked again (e.g. it lost the pairing): it's already trusted
             self.send(d, "kdeconnect.pair", {"pair": True})
@@ -1369,7 +1394,7 @@ class PhoneLink:
                     self.send(d, "kdeconnect.pair", {"pair": False})
                     return
             with self.lock:
-                d.pair, d.pair_since = "incoming", time.time()
+                d.pair, d.pair_since, d.pair_cert = "incoming", time.time(), d.cert
                 d.pair_ts = ts if d.protocol >= 8 else None
                 d.code = self._code(d)
             self.log(f"{d.name} wants to pair")
@@ -1382,7 +1407,10 @@ class PhoneLink:
 
     def _trust(self, d):
         with self.lock:
-            d.pair, d.code = "paired", None
+            if not d.cert or d.cert != d.pair_cert:     # only ever the key the pairing (and its code) was for
+                d.pair, d.code, d.pair_cert = "unpaired", None, None
+                raise ValueError("That pairing request has expired. Ask again from the phone.")
+            d.pair, d.code, d.pair_cert = "paired", None, None
             self.ident.data["trusted"][d.id] = {"name": d.name, "type": d.type, "cert": ssl.DER_cert_to_PEM_cert(d.cert),
                                                 "last_seen": int(time.time())}
             self.ident.save()
@@ -1444,6 +1472,7 @@ class PhoneLink:
             ts = int(time.time())
             with self.lock:
                 d.pair, d.pair_since, d.pair_ts = "requested", time.time(), ts if d.protocol >= 8 else None
+                d.pair_cert = d.cert
                 d.code = self._code(d)
             body = {"pair": True}
             if d.protocol >= 8:

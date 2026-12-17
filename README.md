@@ -36,7 +36,7 @@ The installer:
 - starts DeskPulse the moment you sign in (you can untick this, or switch it at the bottom of the settings page). It uses a Task Scheduler task because Windows holds back apps in the Startup folder for a while after sign-in.
 - installs [**Lively Wallpaper**](https://github.com/rocksdanister/lively) if needed (free and open source; it's what lets a web page be your wallpaper) and sets DeskPulse as your wallpaper. Windows may ask for permission once.
 
-To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too.
+To update, download the new `DeskPulse-Setup.exe` and run it. Your settings and Gmail connection are kept. Installing over the older script-based version works too. [CHANGES.md](CHANGES.md) lists what's new in each version.
 
 <details>
 <summary>Install from the source code instead</summary>
@@ -56,7 +56,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
 | **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. The Phone card shows on the wallpaper once the link is on. See [Your phone](#your-phone). |
 | **Now playing** | Nothing to set up. Works with Spotify, YouTube in a browser, or any player that shows in Windows' media controls. Play/pause, previous and next work when the player supports them. |
-| **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. |
+| **Customize** | Turn any card on or off, pick colours, clock style, card size and background effects, and arrange the cards. You can also rearrange them right on the wallpaper: click **✥**, drag, then **Done**. If everything you've switched on doesn't fit on your screen, the wallpaper shrinks a little so nothing gets cut off. |
 
 ## Your phone
 
@@ -133,7 +133,7 @@ If something isn't working, look at the log in `%APPDATA%\DeskPulse\deskpulse.lo
 
 ### Releasing
 
-Bump `VERSION` in `server.py`, commit, then push a matching tag (for example `git tag v1.2.0 && git push origin v1.2.0`). GitHub Actions builds `DeskPulse-Setup.exe` and publishes it as a release. Every pull request also gets the installer as a downloadable build artifact for testing.
+Bump `VERSION` in `server.py` and give the new version a `## x.y.z` section in [CHANGES.md](CHANGES.md), in plain words for people who use DeskPulse (a test fails until it's there). Commit, then push a matching tag (for example `git tag v1.2.0 && git push origin v1.2.0`), or run the **build installer** workflow by hand with **publish** ticked. GitHub Actions builds `DeskPulse-Setup.exe` and publishes it as a release whose notes are that CHANGES.md section, followed by GitHub's list of merged pull requests. Every pull request also gets the installer as a downloadable build artifact for testing.
 
 ## License
 

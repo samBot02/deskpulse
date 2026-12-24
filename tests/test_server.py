@@ -111,6 +111,16 @@ class SettingsTests(TempDataDir):
         with self.assertRaises(ValueError):
             server.save_settings({"calendar": {"ical_urls": ["http://example.com/x.ics"]}})
 
+    def test_events_to_show(self):
+        self.assertEqual(server.get_settings()["calendar"]["shown"], 3)
+        self.assertEqual(server.save_settings({"calendar": {"ical_urls": [], "shown": 8}})["calendar"]["shown"], 8)
+        # an older page that doesn't send it keeps the choice
+        server.save_settings({"calendar": {"ical_urls": [], "days_ahead": 7}})
+        self.assertEqual(server.load_config()["calendar"]["shown"], 8)
+        for bad in (4, "5", None, True, 100):
+            server.save_settings({"calendar": {"ical_urls": [], "shown": bad}})
+            self.assertEqual(server.load_config()["calendar"]["shown"], 3, bad)
+
     def test_unknown_look_values_ignored(self):
         server.save_settings({"look": {"theme": "<script>", "size": "large"}})
         look = server.load_config()["look"]
@@ -524,8 +534,21 @@ class CalendarTestCase(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def poll(self, ok, urls=None, days=30, error=None):
+    def use_events(self, n, minutes=30):
+        """Make the calendar have n events, an hour apart from tomorrow 00:00 UTC on, called Event 1, Event 2..."""
+        start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        fmt, evs = "%Y%m%dT%H%M%SZ", ""
+        for i in range(n):
+            s = start + timedelta(hours=i)
+            evs += (f"BEGIN:VEVENT\r\nUID:{i}@test\r\nDTSTAMP:{s.strftime(fmt)}\r\nDTSTART:{s.strftime(fmt)}\r\n"
+                    f"DTEND:{(s + timedelta(minutes=minutes)).strftime(fmt)}\r\nSUMMARY:Event {i + 1}\r\nEND:VEVENT\r\n")
+        self.ics = f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n{evs}END:VCALENDAR\r\n".encode()
+        return self.ics
+
+    def poll(self, ok, urls=None, days=30, error=None, shown=None):
         cfg = {"calendar": {"ical_urls": urls or [self.URL], "days_ahead": days}}
+        if shown is not None:
+            cfg["calendar"]["shown"] = shown
         if ok:
             resp = mock.MagicMock()
             resp.__enter__.return_value.read.return_value = self.ics
@@ -567,6 +590,55 @@ class CalendarOfflineTests(CalendarTestCase):
         gone = urllib.error.HTTPError(self.URL, 404, "Not Found", None, None)
         self.assertEqual(self.poll(ok=False, error=gone), [])
         self.assertIn("404", server.state["errors"]["calendar"])
+
+
+class CalendarShownTests(CalendarTestCase):
+    """The card lists as many events as Settings asks for, each once."""
+
+    def test_three_by_default(self):
+        self.use_events(10)
+        self.assertEqual(self.poll(ok=True), ["Event 1", "Event 2", "Event 3"])
+
+    def test_more_when_asked(self):
+        self.use_events(10)
+        self.assertEqual(len(self.poll(ok=True, shown=8)), 8)
+        self.assertEqual(len(self.poll(ok=True, shown=5)), 5)
+
+    def test_odd_values_mean_three(self):
+        self.use_events(10)
+        self.assertEqual(len(self.poll(ok=True, shown=1000)), 3)
+
+    def test_only_shown_events_can_be_acted_on(self):
+        self.use_events(10)
+        self.poll(ok=True, shown=8)
+        fourth = server.state["events"][3]["id"]
+        self.assertEqual(server._event(fourth)["title"], "Event 4")
+        self.poll(ok=True, shown=3)
+        with self.assertRaises(ValueError):
+            server._event(fourth)
+
+    def test_same_event_in_two_calendars_shows_once(self):
+        self.use_events(2)
+        other = "https://calendar.example/private-other/basic.ics"
+        self.assertEqual(self.poll(ok=True, urls=[self.URL, other]), ["Event 1", "Event 2"])
+
+    def test_events_that_only_start_together_both_show(self):
+        # same name and start, but one lasts 30 minutes and the other 3 hours: they're different events
+        answers = []
+        for ics in (self.use_events(1), self.use_events(1, minutes=180)):
+            answers.append(mock.MagicMock())
+            answers[-1].__enter__.return_value.read.return_value = ics
+        other = "https://calendar.example/private-other/basic.ics"
+        with mock.patch.object(server.urllib.request, "urlopen", side_effect=answers):
+            server.poll_calendar({"calendar": {"ical_urls": [self.URL, other], "days_ahead": 30}})
+        starts = {e["start"] for e in server.state["events"]}
+        ends = {e["end"] for e in server.state["events"]}
+        self.assertEqual((len(starts), len(ends)), (1, 2))
+
+    def test_offline_keeps_only_as_many_as_shown(self):
+        self.use_events(10)
+        self.poll(ok=True, shown=8)
+        self.assertEqual(len(self.poll(ok=False, shown=3)), 3)
 
 
 class CalendarCacheTests(CalendarTestCase):

@@ -51,7 +51,7 @@ Open settings any time from the **⚙ gear** at the bottom right of the wallpape
 | Card | What you do in settings |
 |---|---|
 | **Gmail** | Create a Google **app password** (the page links straight to it), paste it in and click Connect. Needs 2-Step Verification and IMAP turned on; the page links to both. |
-| **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add as many calendars as you like. |
+| **Google Calendar** | Copy your calendar's **Secret address in iCal format** (Google Calendar → Settings → your calendar → Integrate calendar) and click Add. Add up to five calendars; their events show together, each event once. Choose how far ahead to look and whether the card lists 3, 5 or 8 events. |
 | **Weather** | Type your town and pick it from the list. °C or °F. Show the next hours, the next 5 days, or both. |
 | **Countdowns** | Add dates, or click ⏳ on any calendar event on the wallpaper. |
 | **Phone** | Click **Turn on the phone link**, install **KDE Connect** on your Android phone ([Google Play](https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp) or [F-Droid](https://f-droid.org/packages/org.kde.kdeconnect_tp/)), open it on the same Wi-Fi, and click **Pair**. Check both screens show the same code. The Phone card shows on the wallpaper once the link is on. See [Your phone](#your-phone). |

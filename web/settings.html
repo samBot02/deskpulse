@@ -260,8 +260,12 @@
     </div>
     <div class="msg" id="cmsg"></div>
     <div class="list" id="callist"></div>
-    <label for="days">Look ahead</label>
-    <select id="days"><option value="7">1 week</option><option value="14">2 weeks</option><option value="30">1 month</option><option value="60">2 months</option><option value="90">3 months</option></select>
+    <div class="row">
+      <div><label for="days">Look ahead</label>
+        <select id="days"><option value="7">1 week</option><option value="14">2 weeks</option><option value="30">1 month</option><option value="60">2 months</option><option value="90">3 months</option></select></div>
+      <div><label for="calshown">Events to show</label>
+        <select id="calshown"><option value="3">3</option><option value="5">5</option><option value="8">8</option></select></div>
+    </div>
   </section>
 
   <!-- countdowns -->
@@ -372,6 +376,7 @@
     // calendar
     const c = S.calendar;
     $("days").value = String(c.days_ahead || 30);
+    $("calshown").value = String(c.shown || 3);
     $("callist").innerHTML = c.ical_urls.map((u, i) => {
       const short = u.replace(/^https:\/\/calendar\.google\.com\/calendar\/ical\//, "").replace(/\/private-[^/]+/, "/private-••••");
       return `<div class="item"><div class="grow"><div class="t">Calendar ${i + 1}</div><div class="s">${esc(decodeURIComponent(short))}</div></div>
@@ -476,8 +481,10 @@
     const url = $("calurl").value.trim(); if (!url) return;
     const btn = $("caladd"); btn.disabled = true; btn.textContent = "Checking…"; msg("cmsg", "");
     try {
-      const t = await api("/api/calendar-test", { url });
       if (S.calendar.ical_urls.includes(url)) throw new Error("That calendar is already added.");
+      // the server keeps at most 5 (save_settings), so a 6th would quietly not be added
+      if (S.calendar.ical_urls.length >= 5) throw new Error("You can add up to 5 calendars. Remove one first.");
+      const t = await api("/api/calendar-test", { url });
       await save({ calendar: { ...S.calendar, ical_urls: [...S.calendar.ical_urls, url] } });
       $("calurl").value = "";
       msg("cmsg", `Added "${t.name}" (${t.events} events).`, true);
@@ -491,6 +498,7 @@
     save({ calendar: { ...S.calendar, ical_urls: urls } });
   });
   $("days").addEventListener("change", () => save({ calendar: { ...S.calendar, days_ahead: +$("days").value } }));
+  $("calshown").addEventListener("change", () => save({ calendar: { ...S.calendar, shown: +$("calshown").value } }));
 
   // ---- countdowns
   $("cdadd").addEventListener("click", () => {

@@ -662,20 +662,20 @@
     }
     const counted = new Set((S.countdowns || []).map(c => c.label + "|" + c.date));
     const now = Date.now();
-    $("events").innerHTML = ev.slice(0, 3).map((e, i) => {
+    $("events").innerHTML = ev.map((e, i) => {   // the server sends as many as Settings asks for
       const s = new Date(e.start), en = new Date(e.end);
       let when;
       if (e.all_day) {
-        const today = new Date(); today.setHours(0, 0, 0, 0);
-        const diff = Math.round((s - today) / 864e5);
-        when = diff <= 0 ? "Today · all day" : diff === 1 ? "Tomorrow · all day" : s.toLocaleDateString([], { weekday: "long" }) + " · all day";
+        const last = new Date(en); last.setDate(last.getDate() - 1);   // the end is the day after
+        const days = Math.round((midnight(last) - midnight(s)) / 864e5) + 1;
+        if (days <= 1) when = `${dayName(s)} · all day`;
+        else if (dayDiff(s) < 0) when = dayDiff(last) <= 0 ? "Today · last day" : `Until ${dayName(last, true)}`;
+        else when = `${dayName(s)} · ${days} days`;
       } else if (s <= now) {
         when = `Now · ends ${rel(en - now)}`;
       } else {
-        const sameDay = s.toDateString() === new Date().toDateString();
         const time = s.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        when = (s - now < 6 * 36e5) ? `${rel(s - now)} · ${time}` :
-          `${sameDay ? "Today" : s.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} · ${time}`;
+        when = (s - now < 6 * 36e5) ? `${rel(s - now)} · ${time}` : `${dayName(s)} · ${time}`;
       }
       const isCd = counted.has(e.title.slice(0, 80) + "|" + ymd(s));
       return `<div class="ev ${i === 0 ? "first" : ""}" data-id="${esc(e.id)}"><div class="bar"></div>
@@ -685,6 +685,17 @@
           <button data-act="open" title="Open in Google Calendar">↗</button>
         </div></div>`;
     }).join("");
+  }
+
+  // "Today", "Tomorrow", a weekday this coming week, else a date ("Sun 3 Jan"), so a far-off day
+  // never reads like this week's
+  const midnight = d => { const m = new Date(d); m.setHours(0, 0, 0, 0); return m; };
+  const dayDiff = d => Math.round((midnight(d) - midnight(new Date())) / 864e5);
+  function dayName(d, lower) {
+    const diff = dayDiff(d);
+    const name = diff <= 0 ? "Today" : diff === 1 ? "Tomorrow" : diff < 7 ? d.toLocaleDateString([], { weekday: "long" }) :
+      d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    return lower && diff <= 1 ? name.toLowerCase() : name;
   }
 
   // ---------- countdowns ----------

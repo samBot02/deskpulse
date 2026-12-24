@@ -75,7 +75,7 @@ DEFAULT_CONFIG = {
     "check_updates": True,  # look on GitHub for a newer release twice a day
     "gmail": {"address": "","query": "in:inbox is:unread category:primary", "previews": 3},
     "weather": {"city": "", "units": "celsius"},
-    "calendar": {"ical_urls": [], "days_ahead": 30},
+    "calendar": {"ical_urls": [], "days_ahead": 30, "shown": 3},
     "countdowns": [],
     "name": "",
     # the phone link (phone.py) stays off until it's turned on in Settings
@@ -692,6 +692,15 @@ def calendar_events(url, now, days):
     return [e for e in c["items"] if e["end"] > now and e["start"] < end]
 
 
+CALENDAR_SHOWN = (3, 5, 8)  # how many events the calendar card can list (Settings > Google Calendar)
+
+
+def calendar_shown(c):
+    """How many events to show, from the calendar settings (3 if it's missing or not one of the choices)."""
+    n = c.get("shown")
+    return n if n in CALENDAR_SHOWN and type(n) is int else CALENDAR_SHOWN[0]
+
+
 def poll_calendar(cfg):
     c = cfg["calendar"]
     urls = [u for u in (c.get("ical_urls") or []) if u]
@@ -709,11 +718,16 @@ def poll_calendar(cfg):
         return
     now = datetime.now().astimezone()
     days = int(c.get("days_ahead", 7))
-    events, errs, net_errs = [], [], 0
+    shown = calendar_shown(c)
+    events, errs, net_errs, seen = [], [], 0, set()
     for url in urls:
         try:
             for ev in calendar_events(url, now, days):
                 s_dt, title = ev["start"], ev["title"]
+                same = (title, s_dt, ev["end"], ev["all_day"])
+                if same in seen:          # the same event in two calendars (e.g. one you were invited to)
+                    continue
+                seen.add(same)
                 events.append({"id": hashlib.sha1(f"{title}|{s_dt.isoformat()}".encode()).hexdigest()[:12],
                                "title": title, "start": s_dt.isoformat(), "end": ev["end"].isoformat(),
                                "all_day": ev["all_day"], "location": ev["location"]})
@@ -727,11 +741,11 @@ def poll_calendar(cfg):
         # we already had with these same settings instead of a blank card, minus ones that ended
         with lock:
             state["events"] = [e for e in state.get("events") or []
-                               if datetime.fromisoformat(e["end"]) > now]
+                               if datetime.fromisoformat(e["end"]) > now][:shown]
         return
     events.sort(key=lambda x: (x["start"], not x["all_day"]))
     _events_from["key"] = key
-    set_state(events=events[:5])
+    set_state(events=events[:shown])  # only what the card shows, so actions work only on those (_event)
 
 
 # ----------------------------------------------------------------------- system
@@ -1932,7 +1946,8 @@ def get_settings():
         "weather": {k: cfg["weather"].get(k) for k in ("city", "place", "units", "latitude", "longitude")},
         "gmail": {"address": cfg["gmail"].get("address") or user or "", "connected": bool(pw),
                   "query": cfg["gmail"].get("query", ""), "previews": cfg["gmail"].get("previews", 3)},
-        "calendar": {"ical_urls": cfg["calendar"].get("ical_urls", []), "days_ahead": cfg["calendar"].get("days_ahead", 30)},
+        "calendar": {"ical_urls": cfg["calendar"].get("ical_urls", []), "days_ahead": cfg["calendar"].get("days_ahead", 30),
+                     "shown": calendar_shown(cfg["calendar"])},
         "countdowns": cfg.get("countdowns", []),
         "widgets": {k: bool(cfg["widgets"].get(k, True)) for k in WIDGET_KEYS},
         "look": cfg["look"],
@@ -2005,7 +2020,9 @@ def save_settings(body):
             for u in urls:
                 if not u.startswith("https://") or len(u) > 600:
                     raise ValueError("Calendar links must start with https://")
-            cfg["calendar"] = {"ical_urls": urls, "days_ahead": max(1, min(90, int(c.get("days_ahead") or 30)))}
+            shown = c.get("shown", calendar_shown(cfg["calendar"]))
+            cfg["calendar"] = {"ical_urls": urls, "days_ahead": max(1, min(90, int(c.get("days_ahead") or 30))),
+                               "shown": calendar_shown({"shown": shown})}
             changed.add("calendar")
         if "countdowns" in body:
             out = []

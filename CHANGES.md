@@ -5,6 +5,8 @@ The newest version is at the top. Get it from the [latest release](https://githu
 ## 1.6.0 (next version)
 
 - **Nothing gets cut off:** if everything you've switched on doesn't fit on your screen (for example the Phone card with notifications on a laptop), the wallpaper shrinks just enough to fit, and grows back to your chosen card size when there's room again.
+- **Calendar:** choose whether the card lists 3, 5 or 8 events (Settings > Google Calendar).
+- Calendar events more than a week away show their date, not just a weekday that looked like this week's. Events lasting several days say how long they last, or until when, and an event that's in two of your calendars shows once.
 - Dragging a card to rearrange the wallpaper keeps it the right size.
 
 ## 1.5.0

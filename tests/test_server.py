@@ -190,6 +190,46 @@ class NotesTests(TempDataDir):
         with self.assertRaises(ValueError):
             server.edit_notes("toggle", 7)
 
+    def lines(self):
+        with open(server.NOTES_PATH, encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    def test_tasks_keep_what_was_typed(self):
+        # these used to vanish ("#" made a comment), show as done ("x ", "[x]") or lose their start ("- ")
+        typed = ["#1 call mum", "# taxes", "x ray results", "X Factor tickets", "[x] form", "[ ] box",
+                 "- milk", "* star", "-", "- [x] both", "plain"]
+        for t in typed:
+            server.edit_notes("add", text=t)
+        notes = server.read_notes()[2:]
+        self.assertEqual([n["text"] for n in notes], typed)
+        self.assertFalse(any(n["done"] for n in notes))
+        for i in range(2, len(typed) + 2):   # tick each off and back: still the same text
+            server.edit_notes("toggle", i)
+            self.assertEqual(server.read_notes()[i], {"text": typed[i - 2], "done": True})
+            server.edit_notes("toggle", i)
+            self.assertEqual(server.read_notes()[i], {"text": typed[i - 2], "done": False})
+        self.assertIn("- [ ] #1 call mum", self.lines())
+        self.assertIn("plain", self.lines())                       # ordinary tasks are written as typed
+
+    def test_markdown_checklists(self):
+        with open(server.NOTES_PATH, "w", encoding="utf-8") as f:
+            f.write("- [ ] open\n- [x] shut\n* [X] star\n[ ] bare\n  - [ ]   spaced\n")
+        self.assertEqual(server.read_notes(), [{"text": "open", "done": False}, {"text": "shut", "done": True},
+                                               {"text": "star", "done": True}, {"text": "bare", "done": False},
+                                               {"text": "spaced", "done": False}])
+        server.edit_notes("toggle", 0)
+        server.edit_notes("toggle", 1)
+        self.assertEqual(self.lines()[:2], ["- [x] open", "- [ ] shut"])  # ticked in place
+        server.edit_notes("clear_done")
+        self.assertEqual([n["text"] for n in server.read_notes()], ["shut", "bare", "spaced"])
+
+    def test_other_line_styles(self):
+        with open(server.NOTES_PATH, "w", encoding="utf-8") as f:
+            f.write("x done\n[x] boxed\n- dash\n* star\nx  spaces\n-5 degrees coat\n")
+        self.assertEqual([(n["text"], n["done"]) for n in server.read_notes()],
+                         [("done", True), ("boxed", True), ("dash", False), ("star", False), ("spaces", True),
+                          ("-5 degrees coat", False)])  # a dash with no space after it isn't a bullet
+
 
 class FakeImap:
     """Just enough of imaplib.IMAP4_SSL for gmail_imap()."""

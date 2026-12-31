@@ -2,6 +2,11 @@
 
 The newest version is at the top. Get it from the [latest release](https://github.com/samBot02/deskpulse/releases/latest): download `DeskPulse-Setup.exe` and run it. Installing over an older version keeps your settings, to-do list and Gmail connection.
 
+## 1.6.1 (next version)
+
+- To-do items show exactly as you type them: ones starting with `#` no longer disappear, and ones starting with `x ` or `[x]` no longer appear already ticked off.
+- If you edit your to-do file by hand, Markdown checklists (`- [ ] task`, `- [x] task`) now work, and ticking one on the wallpaper keeps that style.
+
 ## 1.6.0
 
 - **Nothing gets cut off:** if everything you've switched on doesn't fit on your screen (for example the Phone card with notifications on a laptop), the wallpaper shrinks just enough to fit, and grows back to your chosen card size when there's room again.

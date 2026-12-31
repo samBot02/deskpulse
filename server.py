@@ -65,7 +65,7 @@ LOG_PATH = os.path.join(DATA_DIR, "deskpulse.log")
 log = logging.getLogger(APP_NAME)
 WEB_DIR = os.path.join(HERE, "web")
 STARTER_NOTES = """# Your DeskPulse to-do list. Edit it on the wallpaper, or here (one task per line).
-# Start a line with "x " to tick it off. Lines starting with # are ignored.
+# Start a line with "x " (or write "- [x]") to tick it off. Lines starting with # are ignored.
 Click a task on the wallpaper to tick it off
 Open Settings (the gear, bottom right) to connect Gmail and your calendar
 """
@@ -1483,10 +1483,33 @@ def _note_lines():
         return [l.rstrip("\r\n") for l in f]
 
 
+# How a line of notes.txt marks a task: "x task" (done), a Markdown checklist "- [ ] task" / "- [x] task"
+# (the bullet is optional), or a plain "- task" / "* task" / "task". Only one marker is taken off.
+_NOTE_BOX = re.compile(r"^\s*(?:[-*]\s*)?\[([ xX])\]\s*")
+_NOTE_DONE = re.compile(r"^\s*x\s+", re.I)
+_NOTE_BULLET = re.compile(r"^\s*[-*](?:\s+|$)")
+
+
 def _parse_note(line):
-    done = bool(re.match(r"^\s*(\[x\]|x\s)", line, re.I))
-    text = re.sub(r"^\s*(\[[ xX]\]|[-*]|x\s)\s*", "", line)
-    return text, done
+    """(text, done) for one line of notes.txt."""
+    m = _NOTE_BOX.match(line)
+    if m:
+        return line[m.end():], m.group(1) != " "
+    m = _NOTE_DONE.match(line)
+    if m:
+        return line[m.end():], True
+    return _NOTE_BULLET.sub("", line, count=1), False
+
+
+def _note_line(text, done):
+    """The notes.txt line for a task, written so that it reads back as exactly this text: a task
+    that starts with "#" (which would make it a comment), "x ", "[x]" or "- " gets an empty
+    checkbox in front, so it isn't hidden, ticked off or cut short."""
+    if done:
+        return "x " + text
+    if _parse_note(text) != (text, False) or text.lstrip().startswith("#") or not text.strip():
+        return "- [ ] " + text
+    return text
 
 
 def read_notes():
@@ -1507,7 +1530,7 @@ def edit_notes(action, index=None, text=""):
         if action == "add":
             text = " ".join(str(text).split())[:200]
             if text:
-                lines.append(text)
+                lines.append(_note_line(text, False))
         elif action in ("toggle", "remove"):
             if index is None or not (0 <= int(index) < len(item_rows)):
                 raise ValueError("bad index")
@@ -1515,8 +1538,13 @@ def edit_notes(action, index=None, text=""):
             if action == "remove":
                 del lines[row]
             else:
-                t, done = _parse_note(lines[row])
-                lines[row] = t if done else "x " + t
+                line = lines[row]
+                t, done = _parse_note(line)
+                box = _NOTE_BOX.match(line)
+                if box:  # a Markdown checklist line keeps its look: just tick or untick the box
+                    lines[row] = line[:box.start(1)] + (" " if done else "x") + line[box.end(1):]
+                else:
+                    lines[row] = _note_line(t, not done)
         elif action == "clear_done":
             lines = [l for i, l in enumerate(lines) if i not in item_rows or not _parse_note(l)[1]]
         else:
